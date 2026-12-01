@@ -58,6 +58,129 @@ model User {
   itemFieldOptions        ItemFieldOption[]
   gstPortalStatements     GstPortalStatement[]
   gstReconciliations      GstReconciliation[]
+  stockFlowPurchases      StockFlowPurchase[]
+  stockFlowReceipts       StockFlowReceipt[]
+  stockFlowDyeings        StockFlowDyeing[]
+  stockFlowJobWorks       StockFlowJobWork[]
+}
+
+/// Entire stock and cost workflow, step 1: fabric purchase challan. No ledger, GST or stock posting.
+model StockFlowPurchase {
+  id              String             @id @default(cuid())
+  userId          String
+  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  challanNo       String
+  purchaseDate    DateTime
+  supplierName    String
+  quality         String?
+  brokerName      String?
+  remark          String?
+  photos          Json?
+  /// [{ id, section: top|bottom|dupatta, part, pcs, cut, mtrs, rate, per: M|PCS, amount }]
+  lines           Json
+  grossAmount     Float              @default(0)
+  discountPercent Float              @default(0)
+  discountAmount  Float              @default(0)
+  taxableAmount   Float              @default(0)
+  gstPercent      Float              @default(0)
+  gstAmount       Float              @default(0)
+  roundOff        Float              @default(0)
+  challanAmount   Float              @default(0)
+  amountTyped     Boolean            @default(false)
+  suitPcs         Float              @default(0)
+  perPieceCost    Float              @default(0)
+  receipts        StockFlowReceipt[]
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  @@index([userId])
+  @@index([challanNo])
+}
+
+/// Step 2: fabric received against a step 1 challan.
+model StockFlowReceipt {
+  id            String             @id @default(cuid())
+  userId        String
+  user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  receiptNo     Int
+  receiptDate   DateTime
+  purchaseId    String
+  purchase      StockFlowPurchase  @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  deliveryNo    String?
+  remark        String?
+  photos        Json?
+  /// [{ id, sourceLineId, section, part, orderedPcs, pcs, cut, mtrs, costPerMtr, costPerPc, value }]
+  lines         Json
+  receivedValue Float              @default(0)
+  suitPcs       Float              @default(0)
+  perPieceCost  Float              @default(0)
+  dyeings       StockFlowDyeing[]
+  jobWorks      StockFlowJobWork[]
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  @@unique([userId, receiptNo])
+  @@index([userId])
+  @@index([purchaseId])
+}
+
+/// Step 3: dupatta dyeing on fabric from a step 2 receipt.
+model StockFlowDyeing {
+  id               String             @id @default(cuid())
+  userId           String
+  user             User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dyeingNo         Int
+  dyeingDate       DateTime
+  receiptId        String
+  receipt          StockFlowReceipt   @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+  dyerName         String?
+  remark           String?
+  photos           Json?
+  /// [{ id, sourceLineId, part, receivedPcs, pcs, cut, mtrs }]
+  lines            Json
+  dyedPcs          Float              @default(0)
+  dyedMtrs         Float              @default(0)
+  rate             Float              @default(0)
+  per              String             @default("PCS")
+  chargeAmount     Float              @default(0)
+  gstPercent       Float              @default(0)
+  gstAmount        Float              @default(0)
+  totalCharge      Float              @default(0)
+  perDupattaCharge Float              @default(0)
+  jobWorks         StockFlowJobWork[]
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  @@unique([userId, dyeingNo])
+  @@index([userId])
+  @@index([receiptId])
+}
+
+/// Step 4: job work (khatawala). Pieces from a receipt, optionally after dyeing, split by khatawala and program.
+model StockFlowJobWork {
+  id          String           @id @default(cuid())
+  userId      String
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jobNo       Int
+  jobDate     DateTime
+  sourceType  String
+  receiptId   String
+  receipt     StockFlowReceipt @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+  dyeingId    String?
+  dyeing      StockFlowDyeing? @relation(fields: [dyeingId], references: [id], onDelete: Restrict)
+  remark      String?
+  /// [{ id, khataName, pcs, programs: [{ id, name, pcs, rate, photos }] }]
+  allotments  Json
+  totalPcs    Float            @default(0)
+  carriedCost Float            @default(0)
+  jobAmount   Float            @default(0)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@unique([userId, jobNo])
+  @@index([userId])
+  @@index([receiptId])
+  @@index([dyeingId])
 }
 
 /// GSTR-2B / 2A downloaded from the portal (sent by the CA), one per return month and source.

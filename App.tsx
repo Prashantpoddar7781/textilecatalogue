@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Plus, Search, Package, CheckCircle, SlidersHorizontal, LogOut, User, Crown, BarChart3, Menu, MessageCircle, Link2, LineChart, FileText, ScanLine, MonitorSmartphone, X, Eye } from 'lucide-react';
+import { Plus, Search, Package, CheckCircle, SlidersHorizontal, LogOut, User, Crown, BarChart3, Menu, MessageCircle, Link2, LineChart, FileText, ScanLine, MonitorSmartphone, X, Eye, Layers } from 'lucide-react';
 import { TextileDesign, CatalogueFilters, SubscriptionStatus, AdditionalPrice, ShareOptions } from './types';
 import { UploadForm } from './components/UploadForm';
 import { DesignCard } from './components/DesignCard';
@@ -30,6 +30,8 @@ import { GreyDispatchPage } from './components/GreyDispatchPage';
 import { GreyPurchaseReturnPage } from './components/GreyPurchaseReturnPage';
 import { MillReceiptPage } from './components/MillReceiptPage';
 import { CuttingCostPage } from './components/CuttingCostPage';
+import { StockFlowApp } from './components/stockFlow/StockFlowApp';
+import type { FlowStep } from './components/stockFlow/StockFlowUi';
 import { GodownInventoryReportPage } from './components/GodownInventoryReportPage';
 import { StockBalanceReportPage } from './components/StockBalanceReportPage';
 import { GstReportsPage } from './components/GstReportsPage';
@@ -152,6 +154,8 @@ const App: React.FC = () => {
   const erpGreyPurchaseReturnMatch = pathname.match(/^\/erp\/grey-purchase-return\/?$/);
   const erpMillReceiptMatch = pathname.match(/^\/erp\/mill-receipt\/?$/);
   const erpCuttingCostMatch = pathname.match(/^\/erp\/cutting-cost\/?$/);
+  const stockFlowMatch = pathname.match(/^\/stock-flow(?:\/(purchase|receipt|dyeing|job-work))?\/?$/);
+  const erpStockFlowMatch = pathname.match(/^\/erp\/stock-flow(?:\/(purchase|receipt|dyeing|job-work))?\/?$/);
   const erpWorkDespatchMatch = pathname.match(/^\/erp\/work-despatch\/?$/);
   const erpWorkReceiptMatch = pathname.match(/^\/erp\/work-receipt\/?$/);
   const erpGodownReportMatch = pathname.match(/^\/erp\/reports\/godown-inventory\/?$/);
@@ -181,7 +185,7 @@ const App: React.FC = () => {
   const isErpRoute = Boolean(
     erpMatch || erpBankMatch || erpSalesMatch || erpSalesOrderMatch || erpPurchaseMatch || erpPurchaseScanMatch || erpExpensesMatch || erpLedgerMatch
     || erpUtilitiesMatch || erpUsersMatch || erpCompanyMatch || erpGreyPurchaseMatch || erpGreyDispatchMatch || erpGreyPurchaseReturnMatch
-    || erpMillReceiptMatch || erpCuttingCostMatch || erpWorkDespatchMatch || erpWorkReceiptMatch
+    || erpMillReceiptMatch || erpCuttingCostMatch || erpStockFlowMatch || erpWorkDespatchMatch || erpWorkReceiptMatch
     || erpGodownReportMatch || erpStockReportMatch || erpGstr3bReportMatch || erpMillDispatchReportMatch || erpMillReceiptReportMatch
     || erpWorkDespatchReportMatch || erpWorkReceiptReportMatch || erpSalesOrderReportMatch || erpFinishSalesReportMatch
     || erpFinishPurchaseReportMatch || erpExpensesReportMatch || erpFinalAccountsReportMatch
@@ -1002,6 +1006,16 @@ const App: React.FC = () => {
     return <InvoicesPage onBack={() => { window.location.href = '/'; }} />;
   }
 
+  if (stockFlowMatch) {
+    return (
+      <StockFlowApp
+        base="/stock-flow"
+        step={(stockFlowMatch[1] as FlowStep | undefined) || null}
+        onBack={() => { window.location.href = '/'; }}
+      />
+    );
+  }
+
   if (scanPurchaseMatch) {
     return <ScanPurchaseBillPage onBack={() => { window.location.href = '/'; }} />;
   }
@@ -1127,6 +1141,18 @@ const App: React.FC = () => {
   if (erpCuttingCostMatch) {
     return (
       <CuttingCostPage
+        erpSession={erpSession}
+        onBack={() => { window.location.href = '/erp'; }}
+      />
+    );
+  }
+
+  if (erpStockFlowMatch) {
+    return (
+      <StockFlowApp
+        base="/erp/stock-flow"
+        step={(erpStockFlowMatch[1] as FlowStep | undefined) || null}
+        isErp
         erpSession={erpSession}
         onBack={() => { window.location.href = '/erp'; }}
       />
@@ -1557,6 +1583,13 @@ const App: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  onClick={() => { window.location.href = '/stock-flow'; }}
+                  className="px-3 py-2 rounded-2xl text-xs font-bold border border-teal-200 bg-teal-50 text-teal-800 shadow-sm hover:bg-teal-100"
+                >
+                  Stock &amp; Cost
+                </button>
+                <button
+                  type="button"
                   onClick={() => { window.location.href = '/invoices'; }}
                   className="px-3 py-2 rounded-2xl text-xs font-bold border border-gray-200 bg-white text-gray-700 shadow-sm hover:bg-gray-50"
                 >
@@ -1698,6 +1731,17 @@ const App: React.FC = () => {
                 >
                   <MonitorSmartphone className="w-5 h-5 text-indigo-600 shrink-0" />
                   Computer ERP
+                </button>
+                <button
+                  type="button"
+                  className="touch-target flex w-full items-center gap-3 rounded-2xl border border-teal-100 bg-teal-50 px-4 text-left font-bold text-gray-900 active:bg-teal-100"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    window.location.href = '/stock-flow';
+                  }}
+                >
+                  <Layers className="w-5 h-5 text-teal-700 shrink-0" />
+                  Entire Stock &amp; Cost Workflow
                 </button>
                 <button
                   type="button"

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Banknote, BookOpen, Camera, Boxes, Calculator, FileText, NotebookPen, Package, PackageCheck, ReceiptText, Truck } from 'lucide-react';
+import { Banknote, BookOpen, Camera, Boxes, Calculator, FileText, Layers, NotebookPen, Package, PackageCheck, ReceiptText, Truck } from 'lucide-react';
 import { accessLevelLabel } from '../services/erpSession';
 import { ErpSession } from '../types';
 import { ErpTopMenu } from './ErpTopMenu';
@@ -93,6 +93,13 @@ const sections: Array<{ title: string; description: string; icon: typeof FileTex
     description: 'Type the dispatch challan. Grey cost, mill printing, interest per saree, and average cut.',
     icon: Calculator,
     href: '/erp/cutting-cost',
+    status: 'Ready'
+  },
+  {
+    title: 'Entire Stock & Cost Workflow',
+    description: 'Fabric purchase, receipt, dupatta dyeing and khatawala job work, with cost per suit at each step. No ledger effect.',
+    icon: Layers,
+    href: '/erp/stock-flow',
     status: 'Ready'
   },
   {

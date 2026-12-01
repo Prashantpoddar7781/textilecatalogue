@@ -1,5 +1,18 @@
 import { AccountLedgerEntry, AccountLedgerParty, BankEntry, BankPendingBill, BusinessProfile, CompletedOrderParty, Contact, Customer, CreditDebitNote, CuttingCard, CuttingCostSource, ErpAccessLevel, ErpSession, ErpUserAccount, GreyDispatch, GreyPurchase, GreyPurchaseReturn, GreyReceiptSummary, GreyTakaDetailRow, JournalVoucher, LedgerEntryDetail, MillPendingDispatch, MillReceipt, MillReceiptTakaRow, Order, PurchaseBill, PurchaseBillExtraction, PurchaseBillParty, SalesInvoice, Supplier, SupplierLedgerEntry } from '../types';
 
+import type {
+  FlowDyeing,
+  FlowDyeingRow,
+  FlowJobWork,
+  FlowJobWorkRow,
+  FlowPhoto,
+  FlowPurchase,
+  FlowPurchaseRow,
+  FlowReceipt,
+  FlowReceiptRow,
+  JobSource
+} from '../utils/stockFlowCost';
+
 const RAILWAY_API_URL = 'https://textilecatalogue-production.up.railway.app/api';
 const VERCEL_API_URL = 'https://textilecatalogue.vercel.app/api';
 const REQUEST_TIMEOUT_MS = 45000;
@@ -2523,6 +2536,80 @@ export interface CommissionBill {
   paidAmount?: number;
   paymentStatus?: string;
 }
+
+export interface StockFlowMeta {
+  suppliers: string[];
+  brokers: string[];
+  qualities: string[];
+  khatas: string[];
+  dyers: string[];
+  programs: string[];
+  nextReceiptNo: number;
+  nextDyeingNo: number;
+  nextJobNo: number;
+}
+
+const json = (body: unknown) => JSON.stringify(body);
+
+export const stockFlowApi = {
+  meta: () => request<StockFlowMeta>('/stock-flow/meta'),
+  uploadPhoto: (image: string) =>
+    request<{ photo: FlowPhoto }>('/stock-flow/photos', { method: 'POST', body: json({ image }) }),
+
+  purchases: (pendingOnly = false) =>
+    request<{ rows: FlowPurchaseRow[] }>(`/stock-flow/purchases${pendingOnly ? '?pending=1' : ''}`),
+  purchase: (id: string, receiptId?: string) =>
+    request<{ purchase: FlowPurchase }>(`/stock-flow/purchases/${id}${receiptId ? `?receiptId=${encodeURIComponent(receiptId)}` : ''}`),
+  savePurchase: (id: string | null, body: Record<string, unknown>) =>
+    request<{ purchase: FlowPurchase }>(id ? `/stock-flow/purchases/${id}` : '/stock-flow/purchases', {
+      method: id ? 'PUT' : 'POST',
+      body: json(body)
+    }),
+  deletePurchase: (id: string) => request<{ success: boolean }>(`/stock-flow/purchases/${id}`, { method: 'DELETE' }),
+
+  receipts: (filter?: 'forDyeing' | 'forJob') =>
+    request<{ rows: FlowReceiptRow[] }>(`/stock-flow/receipts${filter ? `?${filter}=1` : ''}`),
+  receipt: (id: string, exclude?: { dyeingId?: string; jobWorkId?: string }) => {
+    const query = new URLSearchParams();
+    if (exclude?.dyeingId) query.set('dyeingId', exclude.dyeingId);
+    if (exclude?.jobWorkId) query.set('jobWorkId', exclude.jobWorkId);
+    const qs = query.toString();
+    return request<{ receipt: FlowReceipt }>(`/stock-flow/receipts/${id}${qs ? `?${qs}` : ''}`);
+  },
+  saveReceipt: (id: string | null, body: Record<string, unknown>) =>
+    request<{ receipt: { id: string; receiptNo: number } }>(id ? `/stock-flow/receipts/${id}` : '/stock-flow/receipts', {
+      method: id ? 'PUT' : 'POST',
+      body: json(body)
+    }),
+  deleteReceipt: (id: string) => request<{ success: boolean }>(`/stock-flow/receipts/${id}`, { method: 'DELETE' }),
+
+  dyeings: (forJob = false) =>
+    request<{ rows: FlowDyeingRow[] }>(`/stock-flow/dyeings${forJob ? '?forJob=1' : ''}`),
+  dyeing: (id: string, jobWorkId?: string) =>
+    request<{ dyeing: FlowDyeing }>(`/stock-flow/dyeings/${id}${jobWorkId ? `?jobWorkId=${encodeURIComponent(jobWorkId)}` : ''}`),
+  saveDyeing: (id: string | null, body: Record<string, unknown>) =>
+    request<{ dyeing: { id: string; dyeingNo: number } }>(id ? `/stock-flow/dyeings/${id}` : '/stock-flow/dyeings', {
+      method: id ? 'PUT' : 'POST',
+      body: json(body)
+    }),
+  deleteDyeing: (id: string) => request<{ success: boolean }>(`/stock-flow/dyeings/${id}`, { method: 'DELETE' }),
+
+  jobWorks: () => request<{ rows: FlowJobWorkRow[] }>('/stock-flow/job-works'),
+  jobSource: (params: { receiptId?: string; dyeingId?: string; jobWorkId?: string }) => {
+    const query = new URLSearchParams();
+    if (params.receiptId) query.set('receiptId', params.receiptId);
+    if (params.dyeingId) query.set('dyeingId', params.dyeingId);
+    if (params.jobWorkId) query.set('jobWorkId', params.jobWorkId);
+    return request<{ source: JobSource }>(`/stock-flow/job-works/source?${query.toString()}`);
+  },
+  jobWork: (id: string) => request<{ jobWork: FlowJobWork }>(`/stock-flow/job-works/${id}`),
+  saveJobWork: (id: string | null, body: Record<string, unknown>) =>
+    request<{ jobWork: { id: string; jobNo: number } }>(id ? `/stock-flow/job-works/${id}` : '/stock-flow/job-works', {
+      method: id ? 'PUT' : 'POST',
+      body: json(body)
+    }),
+  deleteJobWork: (id: string) => request<{ success: boolean }>(`/stock-flow/job-works/${id}`, { method: 'DELETE' })
+};
 
 export interface SubscriptionInvoice {
   id: string;

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, BookOpen, Building2, Calculator, ChevronDown, FileBarChart, FileText, LogOut, Package, PackageCheck, RotateCcw } from 'lucide-react';
+import { ArrowLeft, BookOpen, Building2, Calculator, ChevronDown, FileBarChart, FileText, Layers, LogOut, Package, PackageCheck, RotateCcw } from 'lucide-react';
 import { clearErpSession, hasCompleteErpAccess } from '../services/erpSession';
 import { ErpSession } from '../types';
 import { resolveErpBack } from '../utils/erpBack';
@@ -169,6 +169,14 @@ export const ErpTopMenu: React.FC<Props> = ({
                 >
                   <Calculator className="h-4 w-4" />
                   Cutting Costing Calculator
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { window.location.href = '/erp/stock-flow'; }}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-gray-800 hover:bg-teal-50 hover:text-teal-800"
+                >
+                  <Layers className="h-4 w-4" />
+                  Entire Stock &amp; Cost Workflow
                 </button>
               </div>
             )}

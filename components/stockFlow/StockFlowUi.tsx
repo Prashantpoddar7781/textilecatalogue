@@ -1,0 +1,531 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Camera, ChevronRight, ImagePlus, Loader2, Search, X } from 'lucide-react';
+import { stockFlowApi } from '../../services/api';
+import { prepareBillImage } from '../../utils/photoEntry';
+import { CostSummary, FlowPhoto, flowMoney } from '../../utils/stockFlowCost';
+import { ErpSession } from '../../types';
+import { ErpTopMenu } from '../ErpTopMenu';
+
+export type FlowStep = 'purchase' | 'receipt' | 'dyeing' | 'job-work';
+
+export const FLOW_STEPS: Array<{ key: FlowStep; no: number; title: string; short: string; description: string }> = [
+  {
+    key: 'purchase',
+    no: 1,
+    title: 'Fabric Purchase',
+    short: 'Purchase',
+    description: 'Supplier challan with top, bottom and dupatta cut, rate, total and per piece cost.'
+  },
+  {
+    key: 'receipt',
+    no: 2,
+    title: 'Fabric Receipt',
+    short: 'Receipt',
+    description: 'Import a purchase challan and track how much of it has arrived.'
+  },
+  {
+    key: 'dyeing',
+    no: 3,
+    title: 'Dupatta Dyeing',
+    short: 'Dyeing',
+    description: 'Import a receipt, add the dyeing charge, and see the suit cost so far.'
+  },
+  {
+    key: 'job-work',
+    no: 4,
+    title: 'Job Work (Khatawala)',
+    short: 'Job work',
+    description: 'Give pcs to khatawalas, split them into programs, and cost each program.'
+  }
+];
+
+export const inputClass =
+  'w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-base font-semibold text-slate-900 outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100 disabled:bg-slate-100 disabled:text-slate-500';
+export const labelClass = 'mb-1 block text-[11px] font-black uppercase tracking-wide text-slate-500';
+
+export const toNum = (value: string | number | null | undefined) => {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+};
+
+export const numText = (value: number | null | undefined) => {
+  const n = Number(value) || 0;
+  return n ? String(Math.round(n * 100) / 100) : '';
+};
+
+export const todayIso = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};
+
+/** Search params of the current page, kept in step with back / forward. */
+export function useFlowQuery() {
+  const [search, setSearch] = useState(() => window.location.search);
+  useEffect(() => {
+    const onPop = () => setSearch(window.location.search);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+  const params = useMemo(() => new URLSearchParams(search), [search]);
+  const go = (next: Record<string, string>, replace = false) => {
+    const query = new URLSearchParams(next).toString();
+    const url = `${window.location.pathname}${query ? `?${query}` : ''}`;
+    if (replace) window.history.replaceState(null, '', url);
+    else window.history.pushState(null, '', url);
+    setSearch(query ? `?${query}` : '');
+    window.scrollTo(0, 0);
+  };
+  return { params, go };
+}
+
+export const FlowShell: React.FC<{
+  base: string;
+  step?: FlowStep;
+  title: string;
+  erpSession?: ErpSession | null;
+  isErp: boolean;
+  onBack: () => void;
+  children: React.ReactNode;
+}> = ({ base, step, title, erpSession, isErp, onBack, children }) => (
+  <div className="min-h-screen bg-slate-100 pb-28">
+    {isErp ? (
+      <ErpTopMenu title={title} onBackToCatalogue={onBack} erpSession={erpSession} showSessionActions />
+    ) : (
+      <header className="sticky top-0 z-30 border-b bg-white/95 backdrop-blur safe-area-top">
+        <div className="mx-auto flex max-w-3xl items-center gap-2 px-3 py-2.5">
+          <button
+            type="button"
+            onClick={() => { window.location.href = step ? base : '/'; }}
+            className="touch-target flex items-center justify-center rounded-xl p-2 text-slate-700 active:bg-slate-100"
+            aria-label="Back"
+          >
+            <ArrowLeft className="h-6 w-6" />
+          </button>
+          <div className="min-w-0">
+            <p className="text-[10px] font-black uppercase tracking-widest text-teal-600">Entire Stock &amp; Cost Workflow</p>
+            <h1 className="truncate text-lg font-black leading-tight text-slate-900">{title}</h1>
+          </div>
+        </div>
+      </header>
+    )}
+    <nav className={`sticky z-20 border-b bg-white ${isErp ? 'top-0' : 'top-[57px]'}`}>
+      <div className="mx-auto flex max-w-3xl gap-1.5 overflow-x-auto px-3 py-2">
+        <a
+          href={base}
+          className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-black ${!step ? 'bg-teal-700 text-white' : 'bg-slate-100 text-slate-700'}`}
+        >
+          All steps
+        </a>
+        {FLOW_STEPS.map(item => (
+          <a
+            key={item.key}
+            href={`${base}/${item.key}`}
+            className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-black ${step === item.key ? 'bg-teal-700 text-white' : 'bg-slate-100 text-slate-700'}`}
+          >
+            {item.no}. {item.short}
+          </a>
+        ))}
+      </div>
+    </nav>
+    <main className="mx-auto max-w-3xl space-y-3 px-3 py-3">{children}</main>
+  </div>
+);
+
+export const Card: React.FC<{ title?: React.ReactNode; right?: React.ReactNode; children: React.ReactNode; className?: string }> = ({
+  title,
+  right,
+  children,
+  className = ''
+}) => (
+  <section className={`rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm ${className}`}>
+    {(title || right) && (
+      <div className="mb-3 flex items-center justify-between gap-2">
+        {title && <h2 className="text-sm font-black uppercase tracking-wide text-slate-800">{title}</h2>}
+        {right}
+      </div>
+    )}
+    {children}
+  </section>
+);
+
+export const Field: React.FC<{ label: string; children: React.ReactNode; className?: string }> = ({ label, children, className = '' }) => (
+  <label className={`block ${className}`}>
+    <span className={labelClass}>{label}</span>
+    {children}
+  </label>
+);
+
+export const NumInput: React.FC<{
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  disabled?: boolean;
+  className?: string;
+}> = ({ value, onChange, placeholder, disabled, className = '' }) => (
+  <input
+    inputMode="decimal"
+    className={`${inputClass} text-right tabular-nums ${className}`}
+    value={value}
+    placeholder={placeholder}
+    disabled={disabled}
+    onFocus={event => event.currentTarget.select()}
+    onChange={event => {
+      const raw = event.target.value.replace(/,/g, '');
+      if (/^\d*\.?\d*$/.test(raw)) onChange(raw);
+    }}
+  />
+);
+
+export const ReadValue: React.FC<{ label: string; value: React.ReactNode; strong?: boolean }> = ({ label, value, strong }) => (
+  <div>
+    <span className={labelClass}>{label}</span>
+    <div className={`rounded-xl bg-slate-100 px-3 py-2.5 text-right text-base tabular-nums ${strong ? 'font-black text-teal-800' : 'font-bold text-slate-800'}`}>
+      {value}
+    </div>
+  </div>
+);
+
+export const Notice: React.FC<{ error?: string; success?: string }> = ({ error, success }) => (
+  <>
+    {error && <p className="rounded-xl bg-rose-50 px-3 py-2.5 text-sm font-bold text-rose-700">{error}</p>}
+    {success && <p className="rounded-xl bg-emerald-50 px-3 py-2.5 text-sm font-bold text-emerald-700">{success}</p>}
+  </>
+);
+
+export const NameList: React.FC<{ id: string; names: string[] }> = ({ id, names }) => (
+  <datalist id={id}>
+    {names.map(name => <option key={name} value={name} />)}
+  </datalist>
+);
+
+export const SaveBar: React.FC<{
+  saving: boolean;
+  label: string;
+  onSave: () => void;
+  onDelete?: () => void;
+  deleting?: boolean;
+}> = ({ saving, label, onSave, onDelete, deleting }) => (
+  <div className="fixed inset-x-0 bottom-0 z-30 border-t bg-white/95 px-3 py-3 backdrop-blur safe-area-bottom">
+    <div className="mx-auto flex max-w-3xl gap-2">
+      {onDelete && (
+        <button
+          type="button"
+          onClick={onDelete}
+          disabled={saving || deleting}
+          className="rounded-2xl border border-rose-200 px-4 py-3.5 text-sm font-black text-rose-700 disabled:opacity-50"
+        >
+          {deleting ? 'Deleting…' : 'Delete'}
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={onSave}
+        disabled={saving || deleting}
+        className="flex-1 rounded-2xl bg-teal-700 px-4 py-3.5 text-base font-black text-white shadow-lg active:bg-teal-800 disabled:opacity-60"
+      >
+        {saving ? 'Saving…' : label}
+      </button>
+    </div>
+  </div>
+);
+
+export const PhotoViewer: React.FC<{ photos: FlowPhoto[]; index: number; onClose: () => void }> = ({ photos, index, onClose }) => {
+  const [current, setCurrent] = useState(index);
+  const photo = photos[current];
+  if (!photo) return null;
+  return (
+    <div className="fixed inset-0 z-[60] flex flex-col bg-black/95" onClick={onClose}>
+      <div className="flex items-center justify-between px-3 py-3 text-white">
+        <span className="text-sm font-bold">{current + 1} / {photos.length}</span>
+        <button type="button" className="rounded-full p-2" onClick={onClose} aria-label="Close"><X className="h-6 w-6" /></button>
+      </div>
+      <div className="flex flex-1 items-center justify-center overflow-hidden px-2" onClick={event => event.stopPropagation()}>
+        <img src={photo.url} alt="" className="max-h-full max-w-full object-contain" />
+      </div>
+      {photos.length > 1 && (
+        <div className="flex justify-center gap-3 py-4" onClick={event => event.stopPropagation()}>
+          <button type="button" className="rounded-xl bg-white/15 px-5 py-2 font-bold text-white" onClick={() => setCurrent(i => (i - 1 + photos.length) % photos.length)}>Prev</button>
+          <button type="button" className="rounded-xl bg-white/15 px-5 py-2 font-bold text-white" onClick={() => setCurrent(i => (i + 1) % photos.length)}>Next</button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+/** Photos carried from an earlier step. Read only. */
+export const CarriedPhotos: React.FC<{ groups: Array<{ from: string; photos: FlowPhoto[] }> }> = ({ groups }) => {
+  const [open, setOpen] = useState<{ photos: FlowPhoto[]; index: number } | null>(null);
+  const shown = groups.filter(group => group.photos.length);
+  if (!shown.length) return null;
+  return (
+    <div className="space-y-2">
+      {shown.map(group => (
+        <div key={group.from}>
+          <p className="mb-1 text-[11px] font-black uppercase tracking-wide text-slate-500">Photo · {group.from}</p>
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {group.photos.map((photo, index) => (
+              <button
+                key={`${photo.url}-${index}`}
+                type="button"
+                onClick={() => setOpen({ photos: group.photos, index })}
+                className="h-24 w-24 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100"
+              >
+                <img src={photo.thumb || photo.url} alt="" className="h-full w-full object-cover" />
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      {open && <PhotoViewer photos={open.photos} index={open.index} onClose={() => setOpen(null)} />}
+    </div>
+  );
+};
+
+/** Click or upload photos. Each one is stored as soon as it is picked. */
+export const PhotoPicker: React.FC<{
+  photos: FlowPhoto[];
+  onChange: (photos: FlowPhoto[]) => void;
+  label?: string;
+  compact?: boolean;
+}> = ({ photos, onChange, label = 'Fabric photo', compact }) => {
+  const cameraRef = useRef<HTMLInputElement>(null);
+  const galleryRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(0);
+  const [error, setError] = useState('');
+  const [viewing, setViewing] = useState<number | null>(null);
+  const latest = useRef(photos);
+  latest.current = photos;
+
+  const addFiles = async (files: FileList | null) => {
+    const list = Array.from(files || []).filter(file => file.type.startsWith('image/'));
+    if (!list.length) return;
+    setError('');
+    setBusy(count => count + list.length);
+    for (const file of list) {
+      try {
+        const image = await prepareBillImage(file);
+        const { photo } = await stockFlowApi.uploadPhoto(image);
+        onChange([...latest.current, photo]);
+      } catch (err: any) {
+        setError(err.message || 'Could not upload this photo.');
+      } finally {
+        setBusy(count => count - 1);
+      }
+    }
+  };
+
+  const size = compact ? 'h-16 w-16' : 'h-24 w-24';
+  return (
+    <div>
+      {label && <span className={labelClass}>{label}</span>}
+      <div className="flex gap-2 overflow-x-auto pb-1">
+        {photos.map((photo, index) => (
+          <div key={`${photo.url}-${index}`} className={`relative shrink-0 ${size}`}>
+            <button
+              type="button"
+              onClick={() => setViewing(index)}
+              className="h-full w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-100"
+            >
+              <img src={photo.thumb || photo.url} alt="" className="h-full w-full object-cover" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onChange(photos.filter((_, i) => i !== index))}
+              className="absolute -right-1.5 -top-1.5 rounded-full bg-rose-600 p-1 text-white shadow"
+              aria-label="Remove photo"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ))}
+        {Array.from({ length: busy }).map((_, index) => (
+          <div key={`busy-${index}`} className={`flex shrink-0 items-center justify-center rounded-xl border border-dashed border-teal-300 bg-teal-50 ${size}`}>
+            <Loader2 className="h-5 w-5 animate-spin text-teal-700" />
+          </div>
+        ))}
+        <button
+          type="button"
+          onClick={() => cameraRef.current?.click()}
+          className={`flex shrink-0 flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-teal-300 text-[10px] font-black uppercase text-teal-800 ${size}`}
+        >
+          <Camera className="h-5 w-5" /> Click
+        </button>
+        <button
+          type="button"
+          onClick={() => galleryRef.current?.click()}
+          className={`flex shrink-0 flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 text-[10px] font-black uppercase text-slate-600 ${size}`}
+        >
+          <ImagePlus className="h-5 w-5" /> Upload
+        </button>
+      </div>
+      <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden
+        onChange={event => { void addFiles(event.target.files); event.target.value = ''; }} />
+      <input ref={galleryRef} type="file" accept="image/*" multiple hidden
+        onChange={event => { void addFiles(event.target.files); event.target.value = ''; }} />
+      {error && <p className="mt-1 text-xs font-bold text-rose-600">{error}</p>}
+      {viewing !== null && <PhotoViewer photos={photos} index={viewing} onClose={() => setViewing(null)} />}
+    </div>
+  );
+};
+
+export interface PickRow {
+  id: string;
+  title: string;
+  subtitle: string;
+  badge?: string;
+  thumb?: string;
+  search: string;
+}
+
+/** Bottom sheet to pick the earlier entry to import. */
+export const PickerSheet: React.FC<{
+  title: string;
+  loading: boolean;
+  rows: PickRow[];
+  empty: string;
+  onPick: (id: string) => void;
+  onClose: () => void;
+}> = ({ title, loading, rows, empty, onPick, onClose }) => {
+  const [query, setQuery] = useState('');
+  const shown = rows.filter(row => !query.trim() || row.search.toLowerCase().includes(query.trim().toLowerCase()));
+  return (
+    <div className="fixed inset-0 z-50 flex items-end bg-black/40 md:items-center md:justify-center" onClick={onClose}>
+      <div
+        className="flex max-h-[85vh] w-full flex-col rounded-t-3xl bg-white md:max-w-lg md:rounded-3xl"
+        onClick={event => event.stopPropagation()}
+      >
+        <div className="border-b px-4 pb-3 pt-3">
+          <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 md:hidden" />
+          <div className="mb-2 flex items-center justify-between">
+            <p className="text-base font-black text-slate-900">{title}</p>
+            <button type="button" onClick={onClose} className="rounded-full p-1.5 text-slate-500"><X className="h-5 w-5" /></button>
+          </div>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              className={`${inputClass} pl-9`}
+              placeholder="Challan no, supplier, quality"
+              value={query}
+              onChange={event => setQuery(event.target.value)}
+            />
+          </div>
+        </div>
+        <div className="flex-1 overflow-y-auto p-2">
+          {loading && <Loader2 className="mx-auto my-8 h-6 w-6 animate-spin text-teal-700" />}
+          {!loading && !shown.length && <p className="px-3 py-8 text-center text-sm font-semibold text-slate-500">{empty}</p>}
+          {!loading && shown.map(row => (
+            <button
+              key={row.id}
+              type="button"
+              onClick={() => onPick(row.id)}
+              className="flex w-full items-center gap-3 rounded-2xl px-2 py-2.5 text-left active:bg-teal-50"
+            >
+              <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-slate-100">
+                {row.thumb && <img src={row.thumb} alt="" className="h-full w-full object-cover" />}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-black text-slate-900">{row.title}</p>
+                <p className="truncate text-xs font-semibold text-slate-500">{row.subtitle}</p>
+              </div>
+              {row.badge && <span className="shrink-0 rounded-full bg-amber-50 px-2 py-1 text-[11px] font-black text-amber-800">{row.badge}</span>}
+              <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/** One saved entry in a step list. Tapping opens it for edit. */
+export const ListRow: React.FC<{
+  thumb?: string;
+  title: string;
+  subtitle: string;
+  stats: Array<{ label: string; value: string; tone?: 'amber' | 'teal' }>;
+  onOpen: () => void;
+}> = ({ thumb, title, subtitle, stats, onOpen }) => (
+  <button
+    type="button"
+    onClick={onOpen}
+    className="flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-sm active:bg-teal-50"
+  >
+    <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-slate-100">
+      {thumb && <img src={thumb} alt="" className="h-full w-full object-cover" />}
+    </div>
+    <div className="min-w-0 flex-1">
+      <p className="truncate text-sm font-black text-slate-900">{title}</p>
+      <p className="truncate text-xs font-semibold text-slate-500">{subtitle}</p>
+      <div className="mt-1 flex flex-wrap gap-1">
+        {stats.map(stat => (
+          <span
+            key={stat.label}
+            className={`rounded-full px-2 py-0.5 text-[11px] font-black ${
+              stat.tone === 'amber' ? 'bg-amber-50 text-amber-800' : stat.tone === 'teal' ? 'bg-teal-50 text-teal-800' : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            {stat.label} {stat.value}
+          </span>
+        ))}
+      </div>
+    </div>
+    <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+  </button>
+);
+
+export const ListHeader: React.FC<{
+  query: string;
+  onQuery: (value: string) => void;
+  onNew: () => void;
+  newLabel: string;
+}> = ({ query, onQuery, onNew, newLabel }) => (
+  <div className="flex gap-2">
+    <div className="relative flex-1">
+      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+      <input className={`${inputClass} pl-9`} placeholder="Search" value={query} onChange={event => onQuery(event.target.value)} />
+    </div>
+    <button type="button" onClick={onNew} className="shrink-0 rounded-xl bg-teal-700 px-4 text-sm font-black text-white shadow">
+      {newLabel}
+    </button>
+  </div>
+);
+
+export const CostCard: React.FC<{
+  summary: CostSummary;
+  title?: string;
+  extra?: Array<{ label: string; perSuit: number }>;
+}> = ({ summary, title = 'Cost of one suit till now', extra: extraRows }) => {
+  const extra = extraRows || [];
+  const total = Math.round((summary.totalPerSuit + extra.reduce((acc, row) => acc + row.perSuit, 0)) * 100) / 100;
+  return (
+    <Card title={title}>
+      <div className="divide-y divide-slate-100 text-sm">
+        {summary.sections.map(row => (
+          <div key={row.key} className="flex items-center justify-between py-2">
+            <span className="font-semibold text-slate-700">{row.label}</span>
+            <span className="font-bold tabular-nums text-slate-900">{flowMoney(row.perSuit)}</span>
+          </div>
+        ))}
+        {summary.dyeingPerDupatta > 0 && (
+          <div className="flex items-center justify-between py-2">
+            <span className="font-semibold text-slate-700">Dupatta dyeing</span>
+            <span className="font-bold tabular-nums text-slate-900">{flowMoney(summary.dyeingPerDupatta)}</span>
+          </div>
+        )}
+        {extra.map(row => (
+          <div key={row.label} className="flex items-center justify-between py-2">
+            <span className="font-semibold text-slate-700">{row.label}</span>
+            <span className="font-bold tabular-nums text-slate-900">{flowMoney(row.perSuit)}</span>
+          </div>
+        ))}
+        <div className="flex items-center justify-between pt-2.5">
+          <span className="text-base font-black text-slate-900">Total per suit</span>
+          <span className="text-xl font-black tabular-nums text-teal-800">{flowMoney(total)}</span>
+        </div>
+      </div>
+      <p className="mt-2 text-[11px] font-semibold text-slate-500">
+        Fabric on {summary.suitPcs} suit pcs · fabric total {flowMoney(summary.fabricTotal)}
+      </p>
+    </Card>
+  );
+};
