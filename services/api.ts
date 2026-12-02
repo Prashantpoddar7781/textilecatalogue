@@ -18,7 +18,15 @@ import type {
   FlowPurchaseRow,
   FlowReceipt,
   FlowReceiptRow,
-  JobSource
+  FlowPacking,
+  FlowPackingRow,
+  FlowPhotoReceipt,
+  FlowPhotoReceiptRow,
+  FlowPhotoSend,
+  FlowPhotoSendRow,
+  JobSource,
+  PhotoSource,
+  ReadyUnit
 } from '../utils/stockFlowCost';
 
 const RAILWAY_API_URL = 'https://textilecatalogue-production.up.railway.app/api';
@@ -2559,6 +2567,11 @@ export interface StockFlowMeta {
   nextJobReceiptNo: number;
   nextStitchNo: number;
   nextStitchReceiptNo: number;
+  photographers: string[];
+  packingTypes: string[];
+  nextPhotoSendNo: number;
+  nextPhotoReceiptNo: number;
+  nextPackingNo: number;
 }
 
 const json = (body: unknown) => JSON.stringify(body);
@@ -2659,7 +2672,48 @@ export const stockFlowApi = {
     }),
   markStitchExported: (id: string, lineId: string) =>
     request<{ success: boolean }>(`/stock-flow/stitch-receipts/${id}/exported`, { method: 'POST', body: json({ lineId }) }),
-  deleteStitchReceipt: (id: string) => request<{ success: boolean }>(`/stock-flow/stitch-receipts/${id}`, { method: 'DELETE' })
+  deleteStitchReceipt: (id: string) => request<{ success: boolean }>(`/stock-flow/stitch-receipts/${id}`, { method: 'DELETE' }),
+
+  readyDesigns: () => request<{ rows: ReadyUnit[] }>('/stock-flow/ready-designs'),
+  photoSends: (forReceipt = false) =>
+    request<{ rows: FlowPhotoSendRow[] }>(`/stock-flow/photo-sends${forReceipt ? '?forReceipt=1' : ''}`),
+  photoSend: (id: string) => request<{ photoSend: FlowPhotoSend }>(`/stock-flow/photo-sends/${id}`),
+  savePhotoSend: (id: string | null, body: Record<string, unknown>) =>
+    request<{ photoSend: { id: string; sendNo: number } }>(id ? `/stock-flow/photo-sends/${id}` : '/stock-flow/photo-sends', {
+      method: id ? 'PUT' : 'POST',
+      body: json(body)
+    }),
+  deletePhotoSend: (id: string) => request<{ success: boolean }>(`/stock-flow/photo-sends/${id}`, { method: 'DELETE' }),
+
+  photoReceipts: () => request<{ rows: FlowPhotoReceiptRow[] }>('/stock-flow/photo-receipts'),
+  photoSource: (photoSendId: string, photoReceiptId?: string) =>
+    request<{ source: PhotoSource }>(
+      `/stock-flow/photo-receipts/source?photoSendId=${encodeURIComponent(photoSendId)}${photoReceiptId ? `&photoReceiptId=${encodeURIComponent(photoReceiptId)}` : ''}`
+    ),
+  photoReceipt: (id: string) => request<{ photoReceipt: FlowPhotoReceipt }>(`/stock-flow/photo-receipts/${id}`),
+  savePhotoReceipt: (id: string | null, body: Record<string, unknown>) =>
+    request<{ photoReceipt: { id: string; photoReceiptNo: number } }>(id ? `/stock-flow/photo-receipts/${id}` : '/stock-flow/photo-receipts', {
+      method: id ? 'PUT' : 'POST',
+      body: json(body)
+    }),
+  deletePhotoReceipt: (id: string) => request<{ success: boolean }>(`/stock-flow/photo-receipts/${id}`, { method: 'DELETE' }),
+
+  packingStock: () => request<{ rows: ReadyUnit[] }>('/stock-flow/packing-stock'),
+  packings: () => request<{ rows: FlowPackingRow[] }>('/stock-flow/packings'),
+  packing: (id: string) => request<{ packing: FlowPacking }>(`/stock-flow/packings/${id}`),
+  savePacking: (id: string | null, body: Record<string, unknown>) =>
+    request<{ packing: { id: string; packingNo: number } }>(id ? `/stock-flow/packings/${id}` : '/stock-flow/packings', {
+      method: id ? 'PUT' : 'POST',
+      body: json(body)
+    }),
+  deletePacking: (id: string) => request<{ success: boolean }>(`/stock-flow/packings/${id}`, { method: 'DELETE' }),
+
+  saveBottomCost: (body: { purchaseId: string; designName: string; costPerPc: number }) =>
+    request<{ bottomCost: { purchaseId: string; designName: string; costPerPc: number } | null }>('/stock-flow/bottom-costs', {
+      method: 'PUT',
+      body: json(body)
+    }),
+  report: <T,>(key: string) => request<T>(`/stock-flow/reports/${key}`)
 };
 
 export interface SubscriptionInvoice {

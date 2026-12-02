@@ -156,8 +156,8 @@ export function stitchCost(rates) {
   return round2(STITCH_PARTS.reduce((total, part) => total + (Number(rates?.[part.key]) || 0), 0));
 }
 
-/** Cost of one pc of a design: fabric, dyeing, the program rate, then stitching. */
-export function designCostRows({ summary, programRate = 0, rates = null }) {
+/** Cost of one pc of a design: fabric, dyeing, the program rate, stitching, then later costs (bottom). */
+export function designCostRows({ summary, programRate = 0, rates = null, extras = [] }) {
   const rows = (summary?.sections || []).map(section => ({ label: section.label, perPc: section.perSuit }));
   if (summary?.dyeingPerDupatta > 0) rows.push({ label: 'Dupatta dyeing', perPc: summary.dyeingPerDupatta });
   if (programRate > 0) rows.push({ label: 'Job work (program)', perPc: round2(programRate) });
@@ -165,8 +165,19 @@ export function designCostRows({ summary, programRate = 0, rates = null }) {
     const value = Number(rates?.[part.key]) || 0;
     if (value > 0) rows.push({ label: `${part.group} ${part.label.toLowerCase()}`, perPc: round2(value) });
   }
+  let extra = 0;
+  for (const row of extras || []) {
+    const value = Number(row?.perPc) || 0;
+    if (value <= 0) continue;
+    rows.push({ label: row.label, perPc: round2(value) });
+    extra += value;
+  }
   return {
     rows,
-    total: round2((summary?.totalPerSuit || 0) + (Number(programRate) || 0) + stitchCost(rates))
+    total: round2((summary?.totalPerSuit || 0) + (Number(programRate) || 0) + stitchCost(rates) + extra)
   };
 }
+
+export const PACKING_TYPES = ['NAKED', 'FOAM', 'ZIPPER', 'PAPER'];
+
+export const designKey = (name) => String(name || '').replace(/\s+/g, ' ').trim().toUpperCase();

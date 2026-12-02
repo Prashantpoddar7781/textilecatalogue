@@ -155,8 +155,9 @@ const App: React.FC = () => {
   const erpGreyPurchaseReturnMatch = pathname.match(/^\/erp\/grey-purchase-return\/?$/);
   const erpMillReceiptMatch = pathname.match(/^\/erp\/mill-receipt\/?$/);
   const erpCuttingCostMatch = pathname.match(/^\/erp\/cutting-cost\/?$/);
-  const stockFlowMatch = pathname.match(/^\/stock-flow(?:\/(purchase|receipt|dyeing|job-work|job-receipt|stitching|stitch-receipt))?\/?$/);
-  const erpStockFlowMatch = pathname.match(/^\/erp\/stock-flow(?:\/(purchase|receipt|dyeing|job-work|job-receipt|stitching|stitch-receipt))?\/?$/);
+  const stockFlowPages = '(purchase|receipt|dyeing|job-work|job-receipt|stitching|stitch-receipt|photo-send|photo-receipt|packing|reports)(?:\\/([a-z-]+))?';
+  const stockFlowMatch = pathname.match(new RegExp(`^\\/stock-flow(?:\\/${stockFlowPages})?\\/?$`));
+  const erpStockFlowMatch = pathname.match(new RegExp(`^\\/erp\\/stock-flow(?:\\/${stockFlowPages})?\\/?$`));
   const erpWorkDespatchMatch = pathname.match(/^\/erp\/work-despatch\/?$/);
   const erpWorkReceiptMatch = pathname.match(/^\/erp\/work-receipt\/?$/);
   const erpGodownReportMatch = pathname.match(/^\/erp\/reports\/godown-inventory\/?$/);
@@ -1031,7 +1032,8 @@ const App: React.FC = () => {
     return (
       <StockFlowApp
         base="/stock-flow"
-        step={(stockFlowMatch[1] as FlowStep | undefined) || null}
+        step={(stockFlowMatch[1] as FlowStep | 'reports' | undefined) || null}
+        reportKey={stockFlowMatch[2] || null}
         onBack={() => { window.location.href = '/'; }}
       />
     );
@@ -1172,7 +1174,8 @@ const App: React.FC = () => {
     return (
       <StockFlowApp
         base="/erp/stock-flow"
-        step={(erpStockFlowMatch[1] as FlowStep | undefined) || null}
+        step={(erpStockFlowMatch[1] as FlowStep | 'reports' | undefined) || null}
+        reportKey={erpStockFlowMatch[2] || null}
         isErp
         erpSession={erpSession}
         onBack={() => { window.location.href = '/erp'; }}

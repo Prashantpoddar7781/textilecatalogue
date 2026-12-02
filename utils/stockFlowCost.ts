@@ -527,6 +527,178 @@ export interface FlowStitchReceiptRow {
   thumb?: string;
 }
 
+export const PACKING_TYPES = ['NAKED', 'FOAM', 'ZIPPER', 'PAPER'];
+
+export interface PackingCost {
+  type: string;
+  cost: number;
+}
+
+export type ReadyStatus = 'ready' | 'sent' | 'photo-received' | 'packed';
+
+/** One finished design of step 7 and how far it has gone in steps 8 to 10. */
+export interface ReadyUnit {
+  key: string;
+  stitchReceiptId: string;
+  stitchReceiptLineId: string;
+  stitchReceiptNo: number;
+  readyDate: string;
+  stitchingId: string | null;
+  stitchNo: number;
+  stitcherName: string;
+  jobWorkId: string | null;
+  jobNo: number;
+  khataName: string;
+  purchaseId: string | null;
+  challanNo: string;
+  supplierName: string;
+  quality: string;
+  designName: string;
+  pcs: number;
+  finalPhotos: FlowPhoto[];
+  designPhotos: Array<FlowPhoto & { from: string }>;
+  thumb?: string;
+  stitchCost: number;
+  bottomPerPc: number;
+  bottomPending: boolean;
+  baseRows: CostRow[];
+  baseCost: number;
+  status: ReadyStatus;
+  photoSendId: string | null;
+  photoSendLineId: string | null;
+  sendNo: number;
+  sentDate: string;
+  photographerName: string;
+  photoReceiptId: string | null;
+  photoReceiptLineId: string | null;
+  photoReceiptNo: number;
+  photoDate: string;
+  photoCost: number;
+  photoPerPc: number;
+  shootPhotos: FlowPhoto[];
+  packingId: string | null;
+  packingLineId: string | null;
+  packingNo: number;
+  packingDate: string;
+  packings: PackingCost[];
+  packingPerPc: number;
+  rows: CostRow[];
+  totalCost: number;
+  stockValue: number;
+  daysAtStage: number;
+}
+
+export const READY_STATUS_LABEL: Record<ReadyStatus, string> = {
+  ready: 'Not sent for photo',
+  sent: 'At photographer',
+  'photo-received': 'Photo done, not packed',
+  packed: 'Packed'
+};
+
+export interface FlowPhotoSend {
+  id: string;
+  sendNo: number;
+  sendDate: string;
+  photographerName: string;
+  remark?: string | null;
+  lines: Array<{ id: string; stitchReceiptId: string; stitchReceiptLineId: string; received: boolean; unit: ReadyUnit | null }>;
+}
+
+export interface FlowPhotoSendRow {
+  id: string;
+  sendNo: number;
+  sendDate: string;
+  photographerName: string;
+  designs: string[];
+  totalPcs: number;
+  designCount: number;
+  receivedCount: number;
+  pendingCount: number;
+  thumb?: string;
+}
+
+export interface PhotoSource {
+  photoSend: { id: string; sendNo: number; sendDate: string; photographerName: string };
+  lines: Array<{ sendLineId: string; unit: ReadyUnit }>;
+}
+
+export interface FlowPhotoReceipt {
+  id: string;
+  photoReceiptNo: number;
+  receiptDate: string;
+  photoSendId: string;
+  remark?: string | null;
+  photos: FlowPhoto[];
+  lines: Array<{ id: string; sendLineId: string; designName: string; pcs: number; photoCost: number; perPc: number; photos: FlowPhoto[]; packed: boolean }>;
+  totalCost: number;
+  source: PhotoSource;
+}
+
+export interface FlowPhotoReceiptRow {
+  id: string;
+  photoReceiptNo: number;
+  receiptDate: string;
+  sendNo: number;
+  photographerName: string;
+  designs: string[];
+  totalPcs: number;
+  totalCost: number;
+  packedCount: number;
+  thumb?: string;
+}
+
+export interface FlowPacking {
+  id: string;
+  packingNo: number;
+  packingDate: string;
+  remark?: string | null;
+  photos: FlowPhoto[];
+  lines: Array<{
+    id: string;
+    photoReceiptId: string;
+    photoReceiptLineId: string;
+    designName: string;
+    pcs: number;
+    packings: PackingCost[];
+    packingPerPc: number;
+    unit: ReadyUnit | null;
+  }>;
+  totalPcs: number;
+  totalCost: number;
+}
+
+export interface FlowPackingRow {
+  id: string;
+  packingNo: number;
+  packingDate: string;
+  designs: string[];
+  totalPcs: number;
+  totalCost: number;
+  stockValue: number;
+  thumb?: string;
+}
+
+/** Cost rows of a design up to step 7 (with the bottom added later), then photo. */
+export function photoRows(unit: ReadyUnit, photoCost: number) {
+  const perPc = unit.pcs ? round2(photoCost / unit.pcs) : 0;
+  const rows = [...unit.baseRows];
+  if (perPc > 0) rows.push({ label: 'Photo', perPc });
+  return { rows, total: round2(unit.baseCost + perPc), perPc };
+}
+
+export function packingRows(unit: ReadyUnit, packings: PackingCost[]) {
+  const photo = photoRows(unit, unit.photoCost);
+  const rows = [...photo.rows];
+  let extra = 0;
+  for (const row of packings) {
+    const cost = Number(row.cost) || 0;
+    if (cost <= 0) continue;
+    rows.push({ label: `Packing (${row.type || 'type?'})`, perPc: round2(cost) });
+    extra += cost;
+  }
+  return { rows, total: round2(photo.total + extra), packingPerPc: round2(extra) };
+}
+
 export const flowMoney = (value: number) =>
   `₹${(Number(value) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 

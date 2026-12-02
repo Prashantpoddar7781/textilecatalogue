@@ -11,8 +11,8 @@ datasource db {
 }
 
 model User {
-  id                      String                @id @default(cuid())
-  email                   String                @unique
+  id                      String                   @id @default(cuid())
+  email                   String                   @unique
   name                    String?
   firmName                String?
   password                String
@@ -26,9 +26,9 @@ model User {
   razorpaySubscriptionId  String?
   googlePlayProductId     String?
   googlePlayPurchaseToken String?
-  freeOverride            Boolean               @default(false)
-  createdAt               DateTime              @default(now())
-  updatedAt               DateTime              @updatedAt
+  freeOverride            Boolean                  @default(false)
+  createdAt               DateTime                 @default(now())
+  updatedAt               DateTime                 @updatedAt
   designs                 Design[]
   catalogues              Catalogue[]
   contacts                Contact[]
@@ -65,13 +65,17 @@ model User {
   stockFlowJobReceipts    StockFlowJobReceipt[]
   stockFlowStitchings     StockFlowStitching[]
   stockFlowStitchReceipts StockFlowStitchReceipt[]
+  stockFlowPhotoSends     StockFlowPhotoSend[]
+  stockFlowPhotoReceipts  StockFlowPhotoReceipt[]
+  stockFlowPackings       StockFlowPacking[]
+  stockFlowBottomCosts    StockFlowBottomCost[]
 }
 
 /// Entire stock and cost workflow, step 1: fabric purchase challan. No ledger, GST or stock posting.
 model StockFlowPurchase {
-  id              String             @id @default(cuid())
+  id              String                @id @default(cuid())
   userId          String
-  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user            User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
   challanNo       String
   purchaseDate    DateTime
   supplierName    String
@@ -81,20 +85,21 @@ model StockFlowPurchase {
   photos          Json?
   /// [{ id, section: top|bottom|dupatta, part, pcs, cut, mtrs, rate, per: M|PCS, amount }]
   lines           Json
-  grossAmount     Float              @default(0)
-  discountPercent Float              @default(0)
-  discountAmount  Float              @default(0)
-  taxableAmount   Float              @default(0)
-  gstPercent      Float              @default(0)
-  gstAmount       Float              @default(0)
-  roundOff        Float              @default(0)
-  challanAmount   Float              @default(0)
-  amountTyped     Boolean            @default(false)
-  suitPcs         Float              @default(0)
-  perPieceCost    Float              @default(0)
+  grossAmount     Float                 @default(0)
+  discountPercent Float                 @default(0)
+  discountAmount  Float                 @default(0)
+  taxableAmount   Float                 @default(0)
+  gstPercent      Float                 @default(0)
+  gstAmount       Float                 @default(0)
+  roundOff        Float                 @default(0)
+  challanAmount   Float                 @default(0)
+  amountTyped     Boolean               @default(false)
+  suitPcs         Float                 @default(0)
+  perPieceCost    Float                 @default(0)
   receipts        StockFlowReceipt[]
-  createdAt       DateTime           @default(now())
-  updatedAt       DateTime           @updatedAt
+  bottomCosts     StockFlowBottomCost[]
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
 
   @@index([userId])
   @@index([challanNo])
@@ -212,9 +217,9 @@ model StockFlowJobReceipt {
 
 /// Step 6: designs from job work receipts given for stitching / jharkan.
 model StockFlowStitching {
-  id             String                     @id @default(cuid())
+  id             String                   @id @default(cuid())
   userId         String
-  user           User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user           User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
   stitchNo       Int
   stitchDate     DateTime
   stitcherName   String
@@ -222,10 +227,10 @@ model StockFlowStitching {
   photos         Json?
   /// [{ id, jobReceiptId, jobReceiptLineId, designName, khataName, pcs, rates: { topStitch, topJharkan, topMisc, dupattaStitch, ... }, stitchCost, photos }]
   lines          Json
-  totalPcs       Float                      @default(0)
-  stitchAmount   Float                      @default(0)
-  createdAt      DateTime                   @default(now())
-  updatedAt      DateTime                   @updatedAt
+  totalPcs       Float                    @default(0)
+  stitchAmount   Float                    @default(0)
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
   stitchReceipts StockFlowStitchReceipt[]
 
   @@unique([userId, stitchNo])
@@ -252,6 +257,84 @@ model StockFlowStitchReceipt {
   @@unique([userId, stitchReceiptNo])
   @@index([userId])
   @@index([stitchingId])
+}
+
+/// Step 8: finished designs sent for photography.
+model StockFlowPhotoSend {
+  id               String                  @id @default(cuid())
+  userId           String
+  user             User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sendNo           Int
+  sendDate         DateTime
+  photographerName String?
+  remark           String?
+  /// [{ id, stitchReceiptId, stitchReceiptLineId, designName, pcs }]
+  lines            Json
+  totalPcs         Float                   @default(0)
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+  photoReceipts    StockFlowPhotoReceipt[]
+
+  @@unique([userId, sendNo])
+  @@index([userId])
+}
+
+/// Step 9: photos received, with the photo cost of each design.
+model StockFlowPhotoReceipt {
+  id             String             @id @default(cuid())
+  userId         String
+  user           User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  photoReceiptNo Int
+  receiptDate    DateTime
+  photoSendId    String
+  photoSend      StockFlowPhotoSend @relation(fields: [photoSendId], references: [id], onDelete: Restrict)
+  remark         String?
+  photos         Json?
+  /// [{ id, sendLineId, designName, pcs, photoCost, perPc, photos }]
+  lines          Json
+  totalCost      Float              @default(0)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  @@unique([userId, photoReceiptNo])
+  @@index([userId])
+  @@index([photoSendId])
+}
+
+/// Step 10: packing cost per pc of each design after its photo.
+model StockFlowPacking {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  packingNo   Int
+  packingDate DateTime
+  remark      String?
+  photos      Json?
+  /// [{ id, photoReceiptId, photoReceiptLineId, designName, pcs, packings: [{ type, cost }], packingPerPc }]
+  lines       Json
+  totalPcs    Float    @default(0)
+  totalCost   Float    @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([userId, packingNo])
+  @@index([userId])
+}
+
+/// Bottom cost per pc added later for a design of a challan that had no bottom cut.
+model StockFlowBottomCost {
+  id         String            @id @default(cuid())
+  userId     String
+  user       User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purchaseId String
+  purchase   StockFlowPurchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  designKey  String
+  designName String
+  costPerPc  Float             @default(0)
+  updatedAt  DateTime          @updatedAt
+
+  @@unique([userId, purchaseId, designKey])
+  @@index([userId])
 }
 
 /// GSTR-2B / 2A downloaded from the portal (sent by the CA), one per return month and source.
@@ -488,56 +571,56 @@ model ShareLinkDesignView {
 }
 
 model Order {
-  id                 String         @id @default(cuid())
-  userId             String
-  user               User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  shareLinkId        String?
-  shareLink          ShareLink?     @relation(fields: [shareLinkId], references: [id], onDelete: Cascade)
-  customerId         String?
-  customer           Customer?      @relation(fields: [customerId], references: [id], onDelete: SetNull)
-  designId           String?
-  design             Design?        @relation(fields: [designId], references: [id], onDelete: Cascade)
-  buyerName          String
-  buyerPhone         String
-  quantity           Int
-  orderLines         Json?
-  status             String         @default("pending")
-  remarks            String? // seller notes on manual orders
-  manualType         String? // open | design; null for share-link orders
-  manualBatchId      String? // groups design lines from one manual submit
-  priceCategory      String?
-  orderNumber        String?
-  invoiceNumber      Int?
-  transactionType    String?
-  typeBillNumber     Int?
-  agentName          String?
-  transportName      String?
-  discountRate       Float?
-  shippingCharge     Float?
-  orderDate          DateTime?
-  expectedDate       DateTime?
-  haste              String?
-  station            String?
-  sourceSalesOrderId String?
-  sourceSalesOrder   SalesOrder?    @relation(fields: [sourceSalesOrderId], references: [id], onDelete: SetNull)
+  id                    String         @id @default(cuid())
+  userId                String
+  user                  User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  shareLinkId           String?
+  shareLink             ShareLink?     @relation(fields: [shareLinkId], references: [id], onDelete: Cascade)
+  customerId            String?
+  customer              Customer?      @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  designId              String?
+  design                Design?        @relation(fields: [designId], references: [id], onDelete: Cascade)
+  buyerName             String
+  buyerPhone            String
+  quantity              Int
+  orderLines            Json?
+  status                String         @default("pending")
+  remarks               String? // seller notes on manual orders
+  manualType            String? // open | design; null for share-link orders
+  manualBatchId         String? // groups design lines from one manual submit
+  priceCategory         String?
+  orderNumber           String?
+  invoiceNumber         Int?
+  transactionType       String?
+  typeBillNumber        Int?
+  agentName             String?
+  transportName         String?
+  discountRate          Float?
+  shippingCharge        Float?
+  orderDate             DateTime?
+  expectedDate          DateTime?
+  haste                 String?
+  station               String?
+  sourceSalesOrderId    String?
+  sourceSalesOrder      SalesOrder?    @relation(fields: [sourceSalesOrderId], references: [id], onDelete: SetNull)
   /// Optional extra Sales Orders this bill covers. sourceSalesOrderId stays the
   /// primary so legacy pending and the Order→SalesOrder relation keep working.
-  sourceSalesOrderIds String[]      @default([])
+  sourceSalesOrderIds   String[]       @default([])
   /// Catalogue order form (barcode / manual) this sale bill was copied from.
-  sourceOrderFormId  String?
-  sourceOrderForm    Order?         @relation("SaleBillOrderForm", fields: [sourceOrderFormId], references: [id], onDelete: SetNull)
-  copiedIntoBills    Order[]        @relation("SaleBillOrderForm")
-  challanNo          String?
-  gstType            String?
-  lrNo               String?
-  lrDate             DateTime?
-  lrWeight           Float?
-  lrFreight          Float?
-  hasteGstin         String?
-  vehicleNo          String?
-  dhara              Float?
-  grace              Float?
-  screenSeries       String?
+  sourceOrderFormId     String?
+  sourceOrderForm       Order?         @relation("SaleBillOrderForm", fields: [sourceOrderFormId], references: [id], onDelete: SetNull)
+  copiedIntoBills       Order[]        @relation("SaleBillOrderForm")
+  challanNo             String?
+  gstType               String?
+  lrNo                  String?
+  lrDate                DateTime?
+  lrWeight              Float?
+  lrFreight             Float?
+  hasteGstin            String?
+  vehicleNo             String?
+  dhara                 Float?
+  grace                 Float?
+  screenSeries          String?
   /// NIC e-way bill stamped on this document once generated.
   ewayBillNo            String?
   ewayBillDate          DateTime?
@@ -556,8 +639,8 @@ model Order {
   einvoiceMode          String?
   einvoiceCancelReason  String?
   einvoiceRaw           Json?
-  salesInvoices      SalesInvoice[]
-  createdAt          DateTime       @default(now())
+  salesInvoices         SalesInvoice[]
+  createdAt             DateTime       @default(now())
 
   @@index([userId])
   @@index([shareLinkId])
@@ -1149,57 +1232,57 @@ model WorkDespatch {
 }
 
 model WorkReceipt {
-  id              String       @id @default(cuid())
-  userId          String
-  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  workDespatchId  String?
-  workDespatch    WorkDespatch? @relation(fields: [workDespatchId], references: [id], onDelete: Restrict)
+  id                String        @id @default(cuid())
+  userId            String
+  user              User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workDespatchId    String?
+  workDespatch      WorkDespatch? @relation(fields: [workDespatchId], references: [id], onDelete: Restrict)
   /// Optional: a bill may be typed with no linked desp (same as Finish Sales
   /// without a Sales Order). When picked, workDespatchId is the primary challan
   /// and sourceDespatchIds lists every challan this bill covers.
   sourceDespatchIds String[]
-  companyName     String?
-  transactionType String       @default("WORK REC. CHALLAN")
-  partyName       String
-  partyGstin      String?
-  placeOfSupply   String?
-  stateCode       String?
-  gstType         String?
-  challanNo       String?
-  voucherNo       Int?
-  receiptDate     DateTime     @default(now())
-  brokerName      String?
-  vehicleNo       String?
-  workType        String?
-  hsnCode         String?      @default("9988")
-  remarks         String?
-  receivedBy      String?
-  billNo          String?
-  lineItems       Json
-  totalPcs        Float        @default(0)
-  totalMts        Float        @default(0)
-  totalFresh      Float        @default(0)
-  grossAmount     Float        @default(0)
-  discountPercent Float        @default(0)
-  discountAmount  Float        @default(0)
-  otherLess       Float        @default(0)
-  otherAdd        Float        @default(0)
-  taxableAmount   Float        @default(0)
-  gstRate         Float        @default(5)
-  cgstRate        Float        @default(0)
-  cgstAmount      Float        @default(0)
-  sgstRate        Float        @default(0)
-  sgstAmount      Float        @default(0)
-  igstRate        Float        @default(0)
-  igstAmount      Float        @default(0)
-  invoiceValue    Float        @default(0)
-  tdsOnAmt        Float        @default(0)
-  tdsPercent      Float        @default(0)
-  tdsAmount       Float        @default(0)
-  netAfterTds     Float        @default(0)
-  status          String       @default("posted")
-  createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
+  companyName       String?
+  transactionType   String        @default("WORK REC. CHALLAN")
+  partyName         String
+  partyGstin        String?
+  placeOfSupply     String?
+  stateCode         String?
+  gstType           String?
+  challanNo         String?
+  voucherNo         Int?
+  receiptDate       DateTime      @default(now())
+  brokerName        String?
+  vehicleNo         String?
+  workType          String?
+  hsnCode           String?       @default("9988")
+  remarks           String?
+  receivedBy        String?
+  billNo            String?
+  lineItems         Json
+  totalPcs          Float         @default(0)
+  totalMts          Float         @default(0)
+  totalFresh        Float         @default(0)
+  grossAmount       Float         @default(0)
+  discountPercent   Float         @default(0)
+  discountAmount    Float         @default(0)
+  otherLess         Float         @default(0)
+  otherAdd          Float         @default(0)
+  taxableAmount     Float         @default(0)
+  gstRate           Float         @default(5)
+  cgstRate          Float         @default(0)
+  cgstAmount        Float         @default(0)
+  sgstRate          Float         @default(0)
+  sgstAmount        Float         @default(0)
+  igstRate          Float         @default(0)
+  igstAmount        Float         @default(0)
+  invoiceValue      Float         @default(0)
+  tdsOnAmt          Float         @default(0)
+  tdsPercent        Float         @default(0)
+  tdsAmount         Float         @default(0)
+  netAfterTds       Float         @default(0)
+  status            String        @default("posted")
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
 
   @@index([userId])
   @@index([workDespatchId])
@@ -1303,65 +1386,65 @@ model BankEntry {
 }
 
 model CreditDebitNote {
-  id                String    @id @default(cuid())
-  userId            String
-  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  noteKind          String // credit | debit
-  noteSide          String // sales | purchase
-  companyName       String?
-  voucherNumber     Int?
-  noteNumber        String?
-  noteDate          DateTime  @default(now())
-  partyType         String // customer | supplier
-  partyName         String
-  customerId        String?
-  supplierId        String?
-  placeOfSupply     String?
-  gstType           String?
-  refBillNumber     String?
-  refBillDate       DateTime?
-  challanNumber     String?
-  saleAccount       String?
-  purchaseType      String?
-  pieces            Float     @default(0)
-  quantity          Float     @default(0)
-  grossAmount       Float     @default(0)
-  discountPercent   Float     @default(0)
-  discountAmount    Float     @default(0)
-  otherLess         Float     @default(0)
-  addAmount         Float     @default(0)
-  returnGoods       Float     @default(0)
-  hsnSac            String?
-  taxableAmount     Float     @default(0)
-  gstRate           Float     @default(0)
-  cgstRate          Float     @default(0)
-  cgstAmount        Float     @default(0)
-  sgstRate          Float     @default(0)
-  sgstAmount        Float     @default(0)
-  igstRate          Float     @default(0)
-  igstAmount        Float     @default(0)
-  totalTaxAmount    Float     @default(0)
-  tcsRate           Float     @default(0)
-  tcsAmount         Float     @default(0)
-  netAmount         Float     @default(0)
-  netAmountAfterTds Float     @default(0)
-  paidAmount        Float     @default(0)
-  isPaid            Boolean   @default(false)
-  adjustBillNumber  String?
-  adjustBillId      String?
-  remarks           String?
-  isTally           Boolean   @default(false)
-  status            String    @default("posted")
-  einvoiceIrn           String?
-  einvoiceAckNo         String?
-  einvoiceAckDate       DateTime?
-  einvoiceSignedQr      String?
-  einvoiceStatus        String?
-  einvoiceMode          String?
-  einvoiceCancelReason  String?
-  einvoiceRaw           Json?
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
+  id                   String    @id @default(cuid())
+  userId               String
+  user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  noteKind             String // credit | debit
+  noteSide             String // sales | purchase
+  companyName          String?
+  voucherNumber        Int?
+  noteNumber           String?
+  noteDate             DateTime  @default(now())
+  partyType            String // customer | supplier
+  partyName            String
+  customerId           String?
+  supplierId           String?
+  placeOfSupply        String?
+  gstType              String?
+  refBillNumber        String?
+  refBillDate          DateTime?
+  challanNumber        String?
+  saleAccount          String?
+  purchaseType         String?
+  pieces               Float     @default(0)
+  quantity             Float     @default(0)
+  grossAmount          Float     @default(0)
+  discountPercent      Float     @default(0)
+  discountAmount       Float     @default(0)
+  otherLess            Float     @default(0)
+  addAmount            Float     @default(0)
+  returnGoods          Float     @default(0)
+  hsnSac               String?
+  taxableAmount        Float     @default(0)
+  gstRate              Float     @default(0)
+  cgstRate             Float     @default(0)
+  cgstAmount           Float     @default(0)
+  sgstRate             Float     @default(0)
+  sgstAmount           Float     @default(0)
+  igstRate             Float     @default(0)
+  igstAmount           Float     @default(0)
+  totalTaxAmount       Float     @default(0)
+  tcsRate              Float     @default(0)
+  tcsAmount            Float     @default(0)
+  netAmount            Float     @default(0)
+  netAmountAfterTds    Float     @default(0)
+  paidAmount           Float     @default(0)
+  isPaid               Boolean   @default(false)
+  adjustBillNumber     String?
+  adjustBillId         String?
+  remarks              String?
+  isTally              Boolean   @default(false)
+  status               String    @default("posted")
+  einvoiceIrn          String?
+  einvoiceAckNo        String?
+  einvoiceAckDate      DateTime?
+  einvoiceSignedQr     String?
+  einvoiceStatus       String?
+  einvoiceMode         String?
+  einvoiceCancelReason String?
+  einvoiceRaw          Json?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
 
   @@index([userId])
   @@index([noteKind, noteSide])
@@ -1371,13 +1454,13 @@ model CreditDebitNote {
 }
 
 model JournalVoucher {
-  id              String    @id @default(cuid())
+  id              String   @id @default(cuid())
   userId          String
-  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  transactionType String    @default("JOURNAL")
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactionType String   @default("JOURNAL")
   typeBillNumber  Int?
   voucherNumber   String?
-  voucherDate     DateTime  @default(now())
+  voucherDate     DateTime @default(now())
   companyName     String?
   partyType       String // customer | supplier
   partyName       String
@@ -1388,9 +1471,9 @@ model JournalVoucher {
   amount          Float
   narration       String?
   remarks         String?
-  status          String    @default("posted")
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  status          String   @default("posted")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
   @@index([userId])
   @@index([partyName])

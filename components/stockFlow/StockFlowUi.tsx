@@ -2,11 +2,31 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Camera, ChevronRight, ImagePlus, Loader2, Search, X } from 'lucide-react';
 import { stockFlowApi } from '../../services/api';
 import { prepareBillImage } from '../../utils/photoEntry';
-import { CostRow, CostSummary, FlowPhoto, flowMoney } from '../../utils/stockFlowCost';
+import {
+  CostRow,
+  CostSummary,
+  FlowPhoto,
+  READY_STATUS_LABEL,
+  ReadyStatus,
+  ReadyUnit,
+  flowDate,
+  flowMoney,
+  flowQty
+} from '../../utils/stockFlowCost';
 import { ErpSession } from '../../types';
 import { ErpTopMenu } from '../ErpTopMenu';
 
-export type FlowStep = 'purchase' | 'receipt' | 'dyeing' | 'job-work' | 'job-receipt' | 'stitching' | 'stitch-receipt';
+export type FlowStep =
+  | 'purchase'
+  | 'receipt'
+  | 'dyeing'
+  | 'job-work'
+  | 'job-receipt'
+  | 'stitching'
+  | 'stitch-receipt'
+  | 'photo-send'
+  | 'photo-receipt'
+  | 'packing';
 
 export const FLOW_STEPS: Array<{ key: FlowStep; no: number; title: string; short: string; description: string }> = [
   {
@@ -57,8 +77,32 @@ export const FLOW_STEPS: Array<{ key: FlowStep; no: number; title: string; short
     title: 'Stitching Receipt',
     short: 'Ready',
     description: 'Finished designs with the final photo, full suit cost, and export to the catalogue.'
+  },
+  {
+    key: 'photo-send',
+    no: 8,
+    title: 'Sent for Photo',
+    short: 'Photo sent',
+    description: 'Every finished design, and which ones are sent to the photographer.'
+  },
+  {
+    key: 'photo-receipt',
+    no: 9,
+    title: 'Photo Received',
+    short: 'Photo recd',
+    description: 'Photos back with the photo cost, split per pc, and the cost so far.'
+  },
+  {
+    key: 'packing',
+    no: 10,
+    title: 'Packing',
+    short: 'Packing',
+    description: 'Packing type and cost per pc, and the final cost of one suit.'
   }
 ];
+
+/** Path of the stock flow on this screen: /stock-flow or /erp/stock-flow. */
+export const flowBase = () => window.location.pathname.match(/^(.*?\/stock-flow)/)?.[1] || '/stock-flow';
 
 export const inputClass =
   'w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-base font-semibold text-slate-900 outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100 disabled:bg-slate-100 disabled:text-slate-500';
@@ -101,7 +145,7 @@ export function useFlowQuery() {
 
 export const FlowShell: React.FC<{
   base: string;
-  step?: FlowStep;
+  step?: FlowStep | 'reports';
   title: string;
   erpSession?: ErpSession | null;
   isErp: boolean;
@@ -146,6 +190,12 @@ export const FlowShell: React.FC<{
             {item.no}. {item.short}
           </a>
         ))}
+        <a
+          href={`${base}/reports`}
+          className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-black ${step === 'reports' ? 'bg-amber-600 text-white' : 'bg-amber-50 text-amber-800'}`}
+        >
+          Reports
+        </a>
       </div>
     </nav>
     <main className="mx-auto max-w-3xl space-y-3 px-3 py-3">{children}</main>
@@ -542,18 +592,144 @@ export const DesignCostTable: React.FC<{ rows: CostRow[]; total: number; totalLa
   </div>
 );
 
-export const Chip: React.FC<{ tone?: 'amber' | 'teal' | 'slate' | 'emerald'; children: React.ReactNode }> = ({ tone = 'slate', children }) => (
+export const Chip: React.FC<{ tone?: 'amber' | 'teal' | 'slate' | 'emerald' | 'rose' | 'sky'; children: React.ReactNode }> = ({ tone = 'slate', children }) => (
   <span
     className={`rounded-full px-2 py-0.5 text-[11px] font-black ${
       tone === 'amber' ? 'bg-amber-50 text-amber-800'
         : tone === 'teal' ? 'bg-teal-50 text-teal-800'
           : tone === 'emerald' ? 'bg-emerald-50 text-emerald-700'
-            : 'bg-white text-slate-600'
+            : tone === 'rose' ? 'bg-rose-50 text-rose-700'
+              : tone === 'sky' ? 'bg-sky-50 text-sky-800'
+                : 'bg-white text-slate-600'
     }`}
   >
     {children}
   </span>
 );
+
+export const READY_TONE: Record<ReadyStatus, 'amber' | 'sky' | 'teal' | 'emerald'> = {
+  ready: 'amber',
+  sent: 'sky',
+  'photo-received': 'teal',
+  packed: 'emerald'
+};
+
+/** Bottom sheet to tick several finished designs. */
+export const UnitPickSheet: React.FC<{
+  title: string;
+  loading: boolean;
+  units: ReadyUnit[];
+  empty: string;
+  confirmLabel: string;
+  onConfirm: (units: ReadyUnit[]) => void;
+  onClose: () => void;
+}> = ({ title, loading, units, empty, confirmLabel, onConfirm, onClose }) => {
+  const [query, setQuery] = useState('');
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const q = query.trim().toLowerCase();
+  const shown = units.filter(unit => !q || `${unit.designName} ${unit.stitcherName} ${unit.challanNo} ${unit.supplierName} ${unit.photographerName}`.toLowerCase().includes(q));
+  const toggle = (key: string) => setPicked(prev => {
+    const next = new Set(prev);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    return next;
+  });
+  const chosen = units.filter(unit => picked.has(unit.key));
+  return (
+    <div className="fixed inset-0 z-50 flex items-end bg-black/40 md:items-center md:justify-center" onClick={onClose}>
+      <div className="flex max-h-[88vh] w-full flex-col rounded-t-3xl bg-white md:max-w-lg md:rounded-3xl" onClick={event => event.stopPropagation()}>
+        <div className="border-b px-4 pb-3 pt-3">
+          <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 md:hidden" />
+          <div className="mb-2 flex items-center justify-between">
+            <p className="text-base font-black text-slate-900">{title}</p>
+            <button type="button" onClick={onClose} className="rounded-full p-1.5 text-slate-500"><X className="h-5 w-5" /></button>
+          </div>
+          <div className="flex gap-2">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input className={`${inputClass} pl-9`} placeholder="Design, stitcher, challan" value={query} onChange={event => setQuery(event.target.value)} />
+            </div>
+            <button
+              type="button"
+              onClick={() => setPicked(prev => (shown.every(unit => prev.has(unit.key)) ? new Set() : new Set(shown.map(unit => unit.key))))}
+              className="shrink-0 rounded-xl border border-slate-200 px-3 text-xs font-black text-slate-700"
+            >
+              {shown.length && shown.every(unit => picked.has(unit.key)) ? 'None' : 'All'}
+            </button>
+          </div>
+        </div>
+        <div className="flex-1 space-y-2 overflow-y-auto p-2">
+          {loading && <Loader2 className="mx-auto my-8 h-6 w-6 animate-spin text-teal-700" />}
+          {!loading && !shown.length && <p className="px-3 py-8 text-center text-sm font-semibold text-slate-500">{empty}</p>}
+          {!loading && shown.map(unit => (
+            <UnitCard key={unit.key} unit={unit} selected={picked.has(unit.key)} onSelect={() => toggle(unit.key)} />
+          ))}
+        </div>
+        <div className="border-t p-3 safe-area-bottom">
+          <button
+            type="button"
+            disabled={!chosen.length}
+            onClick={() => onConfirm(chosen)}
+            className="w-full rounded-2xl bg-teal-700 py-3.5 text-base font-black text-white disabled:opacity-40"
+          >
+            {confirmLabel} {chosen.length ? `(${chosen.length} · ${flowQty(chosen.reduce((acc, unit) => acc + unit.pcs, 0))} pcs)` : ''}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/** A finished design (step 7 onwards) as a compact card: photo, name, pcs, cost and status. */
+export const UnitCard: React.FC<{
+  unit: ReadyUnit;
+  selected?: boolean;
+  onSelect?: () => void;
+  onOpen?: () => void;
+  cost?: number;
+  extra?: React.ReactNode;
+}> = ({ unit, selected, onSelect, onOpen, cost, extra }) => {
+  const [viewing, setViewing] = useState(false);
+  const photos = unit.shootPhotos.length ? unit.shootPhotos : unit.finalPhotos;
+  return (
+    <div
+      className={`flex items-center gap-3 rounded-2xl border bg-white p-2.5 shadow-sm ${selected ? 'border-teal-600 ring-2 ring-teal-100' : 'border-slate-200'}`}
+    >
+      {onSelect && (
+        <button
+          type="button"
+          onClick={onSelect}
+          aria-label={selected ? 'Unselect' : 'Select'}
+          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border-2 text-sm font-black ${selected ? 'border-teal-700 bg-teal-700 text-white' : 'border-slate-300 text-transparent'}`}
+        >
+          ✓
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={() => (photos.length ? setViewing(true) : onOpen?.())}
+        className="h-16 w-16 shrink-0 overflow-hidden rounded-xl bg-slate-100"
+      >
+        {(photos[0]?.thumb || unit.thumb) && <img src={photos[0]?.thumb || unit.thumb} alt="" className="h-full w-full object-cover" />}
+      </button>
+      <button type="button" onClick={onOpen || onSelect} className="min-w-0 flex-1 text-left">
+        <p className="truncate text-sm font-black text-slate-900">{unit.designName}</p>
+        <p className="truncate text-xs font-semibold text-slate-500">
+          Ready {unit.stitchReceiptNo} · {flowDate(unit.readyDate)} · {unit.stitcherName}
+          {unit.challanNo ? ` · Ch ${unit.challanNo}` : ''}
+        </p>
+        <div className="mt-1 flex flex-wrap gap-1">
+          <Chip tone="teal">{flowQty(unit.pcs)} pcs</Chip>
+          <Chip tone={READY_TONE[unit.status]}>{READY_STATUS_LABEL[unit.status]}</Chip>
+          <Chip>{flowMoney(cost ?? unit.totalCost)}/pc</Chip>
+          {unit.bottomPending && <Chip tone="rose">Bottom pending</Chip>}
+        </div>
+        {extra}
+      </button>
+      {viewing && <PhotoViewer photos={photos} index={0} onClose={() => setViewing(false)} />}
+    </div>
+  );
+};
 
 export const CostCard: React.FC<{
   summary: CostSummary;
