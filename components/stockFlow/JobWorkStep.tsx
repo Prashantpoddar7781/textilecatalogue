@@ -218,8 +218,27 @@ const JobForm: React.FC<{
     const totalPcs = rows.reduce((acc, row) => acc + row.pcsN, 0);
     const programPcs = rows.reduce((acc, row) => acc + row.programPcs, 0);
     const jobAmount = round2(rows.reduce((acc, row) => acc + row.programs.reduce((a, p) => a + p.amount, 0), 0));
-    return { carried, rows, totalPcs, programPcs, jobAmount, left: round2(source.availablePcs - totalPcs) };
+    const designMap = new Map<string, { name: string; khatas: Set<string>; pcs: number; amount: number }>();
+    for (const row of rows) {
+      for (const program of row.programs) {
+        if (!program.pcsN) continue;
+        const name = program.name.trim() || 'Unnamed';
+        const key = name.toUpperCase();
+        const design = designMap.get(key) || { name, khatas: new Set<string>(), pcs: 0, amount: 0 };
+        design.pcs += program.pcsN;
+        design.amount += program.amount;
+        if (row.khataName.trim()) design.khatas.add(row.khataName.trim());
+        designMap.set(key, design);
+      }
+    }
+    const designs = [...designMap.values()].map(design => {
+      const rate = design.pcs ? round2(design.amount / design.pcs) : 0;
+      const perPc = round2(carried + rate);
+      return { ...design, rate, perPc, value: round2(perPc * design.pcs) };
+    });
+    return { carried, rows, totalPcs, programPcs, jobAmount, designs, left: round2(source.availablePcs - totalPcs) };
   }, [source, khatas]);
+  const received = saved?.receivedByProgram || {};
 
   const save = async () => {
     if (!source) return;
@@ -389,14 +408,17 @@ const JobForm: React.FC<{
           <div className="mt-3 space-y-2.5">
             {khata.programs.map(program => (
               <div key={program.id} className="rounded-xl border border-slate-200 bg-slate-50 p-2.5">
-                <div className="grid grid-cols-3 gap-2">
-                  <Field label="Program">
+                <div className="grid grid-cols-2 gap-2">
+                  <Field label="Program / design name" className="col-span-2">
                     <input className={inputClass} list="flow-programs" value={program.name}
                       onChange={event => updateProgram(khata.id, program.id, { name: event.target.value })} />
                   </Field>
                   <Field label="Pcs"><NumInput value={program.pcs} onChange={value => updateProgram(khata.id, program.id, { pcs: value })} /></Field>
                   <Field label="Rate / pc"><NumInput value={program.rate} onChange={value => updateProgram(khata.id, program.id, { rate: value })} /></Field>
                 </div>
+                {received[program.id] > 0 && (
+                  <p className="mt-1.5 text-xs font-black text-emerald-700">{flowQty(received[program.id])} pcs received back</p>
+                )}
                 <div className="mt-2">
                   <PhotoPicker
                     compact
@@ -411,13 +433,15 @@ const JobForm: React.FC<{
                   </span>
                   <span className="font-black text-teal-800">Cost per pc {flowMoney(program.finalCost)}</span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => updateKhata(khata.id, { programs: khata.programs.filter(row => row.id !== program.id) })}
-                  className="mt-1.5 text-xs font-black text-rose-600"
-                >
-                  Remove program
-                </button>
+                {!received[program.id] && (
+                  <button
+                    type="button"
+                    onClick={() => updateKhata(khata.id, { programs: khata.programs.filter(row => row.id !== program.id) })}
+                    className="mt-1.5 text-xs font-black text-rose-600"
+                  >
+                    Remove program
+                  </button>
+                )}
               </div>
             ))}
             {khata.pcsN > 0 && (
@@ -446,6 +470,32 @@ const JobForm: React.FC<{
       >
         <UserPlus className="h-4 w-4" /> Add khatawala
       </button>
+
+      {computed.designs.length > 0 && (
+        <Card title="Design-wise cost">
+          <div className="space-y-2">
+            {computed.designs.map(design => (
+              <div key={design.name} className="rounded-xl bg-slate-50 p-2.5 text-sm">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-black text-slate-900">{design.name}</p>
+                    <p className="text-xs font-semibold text-slate-500">
+                      {flowQty(design.pcs)} pcs{design.khatas.size ? ` · ${[...design.khatas].join(', ')}` : ''}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-base font-black tabular-nums text-teal-800">{flowMoney(design.perPc)}</p>
+                    <p className="text-[11px] font-bold text-slate-500">per pc</p>
+                  </div>
+                </div>
+                <p className="mt-1 text-xs font-semibold text-slate-600">
+                  Suit {flowMoney(computed.carried)} + job {flowMoney(design.rate)} · value {flowMoney(design.value)}
+                </p>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       <Card title="Job work summary">
         <div className="space-y-1.5 text-sm">

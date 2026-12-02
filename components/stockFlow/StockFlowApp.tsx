@@ -1,19 +1,32 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ChevronRight, Droplets, PackageCheck, Scissors, ShoppingBag } from 'lucide-react';
+import { ChevronRight, ClipboardCheck, Droplets, PackageCheck, Scissors, ShoppingBag, Shirt, Sparkles } from 'lucide-react';
 import { StockFlowMeta, stockFlowApi } from '../../services/api';
 import { ErpSession } from '../../types';
-import { FlowJobWorkRow, FlowPurchaseRow, FlowReceiptRow } from '../../utils/stockFlowCost';
+import {
+  DesignStockRow,
+  FlowJobWorkRow,
+  FlowPurchaseRow,
+  FlowReceiptRow,
+  FlowStitchingRow,
+  FlowStitchReceiptRow
+} from '../../utils/stockFlowCost';
 import { DupattaDyeingStep } from './DupattaDyeingStep';
 import { FabricPurchaseStep } from './FabricPurchaseStep';
 import { FabricReceiptStep } from './FabricReceiptStep';
+import { JobReceiptStep } from './JobReceiptStep';
 import { JobWorkStep } from './JobWorkStep';
+import { StitchingStep } from './StitchingStep';
+import { StitchReceiptStep } from './StitchReceiptStep';
 import { FLOW_STEPS, FlowShell, FlowStep } from './StockFlowUi';
 
 const ICONS: Record<FlowStep, React.ComponentType<{ className?: string }>> = {
   purchase: ShoppingBag,
   receipt: PackageCheck,
   dyeing: Droplets,
-  'job-work': Scissors
+  'job-work': Scissors,
+  'job-receipt': ClipboardCheck,
+  stitching: Sparkles,
+  'stitch-receipt': Shirt
 };
 
 interface Props {
@@ -44,6 +57,9 @@ export const StockFlowApp: React.FC<Props> = ({ base, step, isErp = false, erpSe
       {step === 'receipt' && <FabricReceiptStep meta={meta} reloadMeta={loadMeta} />}
       {step === 'dyeing' && <DupattaDyeingStep meta={meta} reloadMeta={loadMeta} />}
       {step === 'job-work' && <JobWorkStep meta={meta} reloadMeta={loadMeta} />}
+      {step === 'job-receipt' && <JobReceiptStep meta={meta} reloadMeta={loadMeta} />}
+      {step === 'stitching' && <StitchingStep meta={meta} reloadMeta={loadMeta} />}
+      {step === 'stitch-receipt' && <StitchReceiptStep meta={meta} reloadMeta={loadMeta} />}
       {!step && <FlowHub base={base} />}
     </FlowShell>
   );
@@ -57,10 +73,23 @@ const FlowHub: React.FC<{ base: string }> = ({ base }) => {
       stockFlowApi.purchases(true).catch(() => ({ rows: [] as FlowPurchaseRow[] })),
       stockFlowApi.receipts('forDyeing').catch(() => ({ rows: [] as FlowReceiptRow[] })),
       stockFlowApi.receipts('forJob').catch(() => ({ rows: [] as FlowReceiptRow[] })),
-      stockFlowApi.jobWorks().catch(() => ({ rows: [] as FlowJobWorkRow[] }))
-    ]).then(([purchases, forDyeing, forJob, jobs]) => {
+      stockFlowApi.jobWorks().catch(() => ({ rows: [] as FlowJobWorkRow[] })),
+      stockFlowApi.designStock().catch(() => ({ rows: [] as DesignStockRow[] })),
+      stockFlowApi.stitchings(true).catch(() => ({ rows: [] as FlowStitchingRow[] })),
+      stockFlowApi.stitchReceipts().catch(() => ({ rows: [] as FlowStitchReceiptRow[] }))
+    ]).then(([purchases, forDyeing, forJob, jobs, stock, stitchings, ready]) => {
       const noProgram = jobs.rows.reduce((acc, row) => acc + Math.max(0, row.totalPcs - row.programPcs), 0);
+      const jobPending = jobs.rows.reduce((acc, row) => acc + row.pendingPcs, 0);
+      const stockPcs = stock.rows.reduce((acc, row) => acc + row.availablePcs, 0);
+      const stitchPending = stitchings.rows.reduce((acc, row) => acc + row.pendingPcs, 0);
+      const notExported = ready.rows.reduce((acc, row) => acc + Math.max(0, row.designs.length - row.exportedCount), 0);
       setPending({
+        'job-receipt': jobPending ? `${jobPending} pcs at khatawalas` : '',
+        stitching: stockPcs ? `${stockPcs} pcs in stock (${stock.rows.length} design${stock.rows.length === 1 ? '' : 's'})` : '',
+        'stitch-receipt': [
+          stitchPending ? `${stitchPending} pcs at stitching` : '',
+          notExported ? `${notExported} ready design${notExported === 1 ? '' : 's'} not in catalogue` : ''
+        ].filter(Boolean).join(' · '),
         receipt: purchases.rows.length ? `${purchases.rows.length} challan to receive` : '',
         dyeing: forDyeing.rows.length ? `${forDyeing.rows.length} receipt with dupatta to dye` : '',
         'job-work': [

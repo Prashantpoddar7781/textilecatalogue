@@ -129,3 +129,44 @@ export function costSummary({ receiptLines, suitPcs, perDupattaCharge = 0 }) {
     totalPerSuit: round2(fabricPerSuit + dyeing)
   };
 }
+
+/** Step 6 rates per pc: top, dupatta and bottom, each stitching, jharkan and misc. */
+export const STITCH_PARTS = [
+  { key: 'topStitch', group: 'Top', label: 'Stitching' },
+  { key: 'topJharkan', group: 'Top', label: 'Jharkan' },
+  { key: 'topMisc', group: 'Top', label: 'Misc' },
+  { key: 'dupattaStitch', group: 'Dupatta', label: 'Stitching' },
+  { key: 'dupattaJharkan', group: 'Dupatta', label: 'Jharkan' },
+  { key: 'dupattaMisc', group: 'Dupatta', label: 'Misc' },
+  { key: 'bottomStitch', group: 'Bottom', label: 'Stitching' },
+  { key: 'bottomJharkan', group: 'Bottom', label: 'Jharkan' },
+  { key: 'bottomMisc', group: 'Bottom', label: 'Misc' }
+];
+
+export function cleanStitchRates(rates) {
+  const out = {};
+  for (const part of STITCH_PARTS) {
+    const n = Number(rates?.[part.key]);
+    out[part.key] = Number.isFinite(n) && n > 0 ? round2(n) : 0;
+  }
+  return out;
+}
+
+export function stitchCost(rates) {
+  return round2(STITCH_PARTS.reduce((total, part) => total + (Number(rates?.[part.key]) || 0), 0));
+}
+
+/** Cost of one pc of a design: fabric, dyeing, the program rate, then stitching. */
+export function designCostRows({ summary, programRate = 0, rates = null }) {
+  const rows = (summary?.sections || []).map(section => ({ label: section.label, perPc: section.perSuit }));
+  if (summary?.dyeingPerDupatta > 0) rows.push({ label: 'Dupatta dyeing', perPc: summary.dyeingPerDupatta });
+  if (programRate > 0) rows.push({ label: 'Job work (program)', perPc: round2(programRate) });
+  for (const part of STITCH_PARTS) {
+    const value = Number(rates?.[part.key]) || 0;
+    if (value > 0) rows.push({ label: `${part.group} ${part.label.toLowerCase()}`, perPc: round2(value) });
+  }
+  return {
+    rows,
+    total: round2((summary?.totalPerSuit || 0) + (Number(programRate) || 0) + stitchCost(rates))
+  };
+}

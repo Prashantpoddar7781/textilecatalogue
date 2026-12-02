@@ -228,6 +228,7 @@ export interface FlowJobWork {
   carriedCost: number;
   jobAmount: number;
   source: JobSource;
+  receivedByProgram: Record<string, number>;
 }
 
 export interface FlowJobWorkRow {
@@ -242,6 +243,8 @@ export interface FlowJobWorkRow {
   khatas: string[];
   totalPcs: number;
   programPcs: number;
+  receivedPcs: number;
+  pendingPcs: number;
   carriedCost: number;
   jobAmount: number;
   thumb?: string;
@@ -346,6 +349,182 @@ export function costSummary({ receiptLines, suitPcs, perDupattaCharge = 0 }: {
     dyeingPerDupatta: dyeing,
     totalPerSuit: round2(fabricPerSuit + dyeing)
   };
+}
+
+export type StitchKey =
+  | 'topStitch' | 'topJharkan' | 'topMisc'
+  | 'dupattaStitch' | 'dupattaJharkan' | 'dupattaMisc'
+  | 'bottomStitch' | 'bottomJharkan' | 'bottomMisc';
+export type StitchRates = Record<StitchKey, number>;
+
+export const STITCH_PARTS: Array<{ key: StitchKey; group: 'Top' | 'Dupatta' | 'Bottom'; label: string }> = [
+  { key: 'topStitch', group: 'Top', label: 'Stitching' },
+  { key: 'topJharkan', group: 'Top', label: 'Jharkan' },
+  { key: 'topMisc', group: 'Top', label: 'Misc' },
+  { key: 'dupattaStitch', group: 'Dupatta', label: 'Stitching' },
+  { key: 'dupattaJharkan', group: 'Dupatta', label: 'Jharkan' },
+  { key: 'dupattaMisc', group: 'Dupatta', label: 'Misc' },
+  { key: 'bottomStitch', group: 'Bottom', label: 'Stitching' },
+  { key: 'bottomJharkan', group: 'Bottom', label: 'Jharkan' },
+  { key: 'bottomMisc', group: 'Bottom', label: 'Misc' }
+];
+
+export function stitchCost(rates: Partial<StitchRates> | null | undefined) {
+  return round2(STITCH_PARTS.reduce((total, part) => total + (Number(rates?.[part.key]) || 0), 0));
+}
+
+export interface CostRow {
+  label: string;
+  perPc: number;
+}
+
+/** Adds the stitching rates to a design's cost up to step 5. */
+export function withStitchRows(base: { rows: CostRow[]; total: number }, rates: Partial<StitchRates> | null | undefined) {
+  const rows = [...base.rows];
+  for (const part of STITCH_PARTS) {
+    const value = Number(rates?.[part.key]) || 0;
+    if (value > 0) rows.push({ label: `${part.group} ${part.label.toLowerCase()}`, perPc: round2(value) });
+  }
+  return { rows, total: round2(base.total + stitchCost(rates)) };
+}
+
+/** Pcs of one program / design and its cost per pc till step 5. */
+export interface DesignInfo {
+  designName: string;
+  khataName: string;
+  rate: number;
+  costRows: CostRow[];
+  costPerPc: number;
+  photos: Array<FlowPhoto & { from: string }>;
+}
+
+export interface JobReceiptSourceLine extends DesignInfo {
+  programId: string;
+  allotmentId: string;
+  givenPcs: number;
+  receivedPcs: number;
+  pendingPcs: number;
+}
+
+export interface JobReceiptSource {
+  jobWork: {
+    id: string;
+    jobNo: number;
+    jobDate: string;
+    challanNo: string;
+    supplierName: string;
+    quality?: string | null;
+    receiptNo: number;
+    dyeingNo?: number | null;
+  };
+  summary: CostSummary;
+  photos: Array<FlowPhoto & { from: string }>;
+  lines: JobReceiptSourceLine[];
+}
+
+export interface FlowJobReceipt {
+  id: string;
+  jobReceiptNo: number;
+  receiptDate: string;
+  jobWorkId: string;
+  remark?: string | null;
+  photos: FlowPhoto[];
+  lines: Array<{ id: string; programId: string; designName: string; khataName: string; pcs: number; stitchedPcs: number }>;
+  totalPcs: number;
+  source: JobReceiptSource;
+}
+
+export interface FlowJobReceiptRow {
+  id: string;
+  jobReceiptNo: number;
+  receiptDate: string;
+  jobNo: number;
+  challanNo: string;
+  supplierName: string;
+  designs: string[];
+  totalPcs: number;
+  stockPcs: number;
+  thumb?: string;
+}
+
+/** A design received in step 5 that is still in stock for stitching. */
+export interface DesignStockRow extends DesignInfo {
+  key: string;
+  jobReceiptId: string;
+  jobReceiptLineId: string;
+  jobReceiptNo: number;
+  receiptDate: string;
+  jobNo: number;
+  challanNo: string;
+  supplierName: string;
+  receivedPcs: number;
+  availablePcs: number;
+  thumb?: string;
+}
+
+export interface StitchLineView extends DesignInfo {
+  id: string;
+  jobReceiptId: string;
+  jobReceiptLineId: string;
+  jobReceiptNo: number;
+  pcs: number;
+  availablePcs: number;
+  rates: StitchRates;
+  stitchCost: number;
+  linePhotos: FlowPhoto[];
+  receivedPcs: number;
+  pendingPcs: number;
+  finalRows: CostRow[];
+  finalCost: number;
+}
+
+export interface FlowStitching {
+  id: string;
+  stitchNo: number;
+  stitchDate: string;
+  stitcherName: string;
+  remark?: string | null;
+  photos: FlowPhoto[];
+  lines: StitchLineView[];
+  totalPcs: number;
+  stitchAmount: number;
+}
+
+export interface FlowStitchingRow {
+  id: string;
+  stitchNo: number;
+  stitchDate: string;
+  stitcherName: string;
+  designs: string[];
+  totalPcs: number;
+  receivedPcs: number;
+  pendingPcs: number;
+  stitchAmount: number;
+  thumb?: string;
+}
+
+export interface FlowStitchReceipt {
+  id: string;
+  stitchReceiptNo: number;
+  receiptDate: string;
+  stitchingId: string;
+  remark?: string | null;
+  photos: FlowPhoto[];
+  lines: Array<{ id: string; stitchLineId: string; designName: string; pcs: number; finalPhotos: FlowPhoto[]; exportedAt?: string | null }>;
+  totalPcs: number;
+  stitching: FlowStitching;
+}
+
+export interface FlowStitchReceiptRow {
+  id: string;
+  stitchReceiptNo: number;
+  receiptDate: string;
+  stitchNo: number;
+  stitcherName: string;
+  designs: string[];
+  totalPcs: number;
+  exportedCount: number;
+  thumb?: string;
 }
 
 export const flowMoney = (value: number) =>

@@ -32,6 +32,7 @@ import { MillReceiptPage } from './components/MillReceiptPage';
 import { CuttingCostPage } from './components/CuttingCostPage';
 import { StockFlowApp } from './components/stockFlow/StockFlowApp';
 import type { FlowStep } from './components/stockFlow/StockFlowUi';
+import { StockFlowCatalogueDraft, takeCatalogueDraft } from './utils/stockFlowExport';
 import { GodownInventoryReportPage } from './components/GodownInventoryReportPage';
 import { StockBalanceReportPage } from './components/StockBalanceReportPage';
 import { GstReportsPage } from './components/GstReportsPage';
@@ -154,8 +155,8 @@ const App: React.FC = () => {
   const erpGreyPurchaseReturnMatch = pathname.match(/^\/erp\/grey-purchase-return\/?$/);
   const erpMillReceiptMatch = pathname.match(/^\/erp\/mill-receipt\/?$/);
   const erpCuttingCostMatch = pathname.match(/^\/erp\/cutting-cost\/?$/);
-  const stockFlowMatch = pathname.match(/^\/stock-flow(?:\/(purchase|receipt|dyeing|job-work))?\/?$/);
-  const erpStockFlowMatch = pathname.match(/^\/erp\/stock-flow(?:\/(purchase|receipt|dyeing|job-work))?\/?$/);
+  const stockFlowMatch = pathname.match(/^\/stock-flow(?:\/(purchase|receipt|dyeing|job-work|job-receipt|stitching|stitch-receipt))?\/?$/);
+  const erpStockFlowMatch = pathname.match(/^\/erp\/stock-flow(?:\/(purchase|receipt|dyeing|job-work|job-receipt|stitching|stitch-receipt))?\/?$/);
   const erpWorkDespatchMatch = pathname.match(/^\/erp\/work-despatch\/?$/);
   const erpWorkReceiptMatch = pathname.match(/^\/erp\/work-receipt\/?$/);
   const erpGodownReportMatch = pathname.match(/^\/erp\/reports\/godown-inventory\/?$/);
@@ -210,6 +211,7 @@ const App: React.FC = () => {
   const [isReady, setIsReady] = useState(false);
   const [isUploadOpen, setIsUploadOpen] = useState(false);
   const [pendingShareImage, setPendingShareImage] = useState<string | null>(null);
+  const [stockFlowDraft, setStockFlowDraft] = useState<StockFlowCatalogueDraft | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isShareOpen, setIsShareOpen] = useState(false);
   const [isShareLinkOpen, setIsShareLinkOpen] = useState(false);
@@ -626,6 +628,7 @@ const App: React.FC = () => {
       setDesigns(prev => [mapDesign(created), ...prev]);
       setIsUploadOpen(false);
       setPendingShareImage(null);
+      setStockFlowDraft(null);
       // Reload catalogues in case new one was created
       const { catalogues: cats } = await designsApi.getCatalogues();
       setCatalogues(cats);
@@ -943,6 +946,7 @@ const App: React.FC = () => {
     }
     setEditingDesign(null);
     setPendingShareImage(null);
+    setStockFlowDraft(null);
     setIsUploadOpen(true);
   };
 
@@ -955,6 +959,23 @@ const App: React.FC = () => {
     setEditingDesign(null);
     setIsUploadOpen(true);
   }, [pendingShareImage, user, canAddDesign]);
+
+  useEffect(() => {
+    if (!user || pathname !== '/') return;
+    const draft = takeCatalogueDraft();
+    if (draft) setStockFlowDraft(draft);
+  }, [user, pathname]);
+
+  useEffect(() => {
+    if (!stockFlowDraft) return;
+    if (!canAddDesign) {
+      setIsPricingOpen(true);
+      return;
+    }
+    setEditingDesign(null);
+    setPendingShareImage(null);
+    setIsUploadOpen(true);
+  }, [stockFlowDraft, canAddDesign]);
 
   if (!user) {
     return (
@@ -2261,11 +2282,12 @@ const App: React.FC = () => {
 
       {isUploadOpen && (
         <UploadForm 
-          key={editingDesign?.id || (pendingShareImage ? 'share-upload' : 'new-upload')}
+          key={editingDesign?.id || (pendingShareImage ? 'share-upload' : stockFlowDraft ? 'stock-flow-upload' : 'new-upload')}
           onClose={() => {
             setIsUploadOpen(false);
             setEditingDesign(null);
             setPendingShareImage(null);
+            setStockFlowDraft(null);
             void clearPendingSharedImage();
           }} 
           onSubmit={editingDesign ? handleUpdateDesign : handleAddDesign}
@@ -2275,6 +2297,7 @@ const App: React.FC = () => {
             setDesigns(prev => prev.map(d => (d.catalogueId === catalogueId ? { ...d, catalogueName: name } : d)));
           }}
           initialImage={!editingDesign ? pendingShareImage : null}
+          prefill={!editingDesign ? stockFlowDraft : null}
           materialNameOptions={costingMaterialNameOptions}
           supplierNameOptions={costingSupplierNameOptions}
           karigarNameOptions={costingKarigarNameOptions}

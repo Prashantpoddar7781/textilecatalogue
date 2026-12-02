@@ -8,8 +8,11 @@ import { isR2Configured, uploadObject } from '../services/r2Storage.js';
 import {
   FLOW_SECTIONS,
   SECTION_KEYS,
+  cleanStitchRates,
   costSummary,
   defaultSuitPcs,
+  designCostRows,
+  stitchCost,
   dyeingCharge,
   lineAmount,
   lineMtrs,
@@ -350,15 +353,22 @@ async function revaluePurchase(tx, purchaseId) {
 
 router.get('/meta', ...guard, handle(async (req, res) => {
   const userId = req.user.userId;
-  const [purchases, dyeings, jobs, suppliers, items, nextReceiptNo, nextDyeingNo, nextJobNo] = await Promise.all([
+  const [
+    purchases, dyeings, jobs, stitchings, suppliers, items,
+    nextReceiptNo, nextDyeingNo, nextJobNo, nextJobReceiptNo, nextStitchNo, nextStitchReceiptNo
+  ] = await Promise.all([
     prisma.stockFlowPurchase.findMany({ where: { userId }, select: { supplierName: true, brokerName: true, quality: true } }),
     prisma.stockFlowDyeing.findMany({ where: { userId }, select: { dyerName: true } }),
     prisma.stockFlowJobWork.findMany({ where: { userId }, select: { allotments: true } }),
+    prisma.stockFlowStitching.findMany({ where: { userId }, select: { stitcherName: true } }),
     prisma.supplier.findMany({ where: { userId }, select: { name: true, brokerName: true }, take: 3000 }),
     prisma.salesItemMaster.findMany({ where: { userId }, select: { name: true }, take: 3000 }),
     nextNumber('stockFlowReceipt', 'receiptNo', userId),
     nextNumber('stockFlowDyeing', 'dyeingNo', userId),
-    nextNumber('stockFlowJobWork', 'jobNo', userId)
+    nextNumber('stockFlowJobWork', 'jobNo', userId),
+    nextNumber('stockFlowJobReceipt', 'jobReceiptNo', userId),
+    nextNumber('stockFlowStitching', 'stitchNo', userId),
+    nextNumber('stockFlowStitchReceipt', 'stitchReceiptNo', userId)
   ]);
   const khatas = [];
   const programs = [];
@@ -376,9 +386,13 @@ router.get('/meta', ...guard, handle(async (req, res) => {
     khatas: uniqueSorted([...khatas, ...erpNames]),
     dyers: uniqueSorted([...dyeings.map(row => row.dyerName), ...erpNames]),
     programs: uniqueSorted(programs),
+    stitchers: uniqueSorted([...stitchings.map(row => row.stitcherName), ...khatas, ...erpNames]),
     nextReceiptNo,
     nextDyeingNo,
-    nextJobNo
+    nextJobNo,
+    nextJobReceiptNo,
+    nextStitchNo,
+    nextStitchReceiptNo
   });
 }));
 
@@ -958,6 +972,17 @@ async function buildJob(userId, body, existing) {
   if (!jobDate) throw new FlowError('Choose the job work date.');
   const allotments = cleanAllotments(body.allotments);
   if (!allotments.length) throw new FlowError('Add at least one khatawala with the pcs given.');
+  if (existing) {
+    const received = await programReceived(userId, existing.id);
+    const oldPrograms = programsOf(existing);
+    for (const [programId, pcs] of received) {
+      if (!pcs) continue;
+      const program = allotments.flatMap(allotment => allotment.programs).find(row => row.id === programId);
+      const name = oldPrograms.get(programId)?.name || 'A program';
+      if (!program) throw new FlowError(`${name} is already received back (${pcs} pcs), so it cannot be removed.`);
+      if (program.pcs + EPS < pcs) throw new FlowError(`${name}: ${pcs} pcs are already received back, so it cannot be below ${pcs}.`);
+    }
+  }
   const totalPcs = sum(allotments, allotment => allotment.pcs);
   if (totalPcs > source.availablePcs + EPS) {
     const where = sourceType === 'dyeing' ? `dyeing ${source.dyeing.dyeingNo}` : `receipt ${source.receipt.receiptNo}`;
@@ -982,14 +1007,20 @@ async function buildJob(userId, body, existing) {
 
 router.get('/job-works', ...guard, handle(async (req, res) => {
   const userId = req.user.userId;
-  const jobs = await prisma.stockFlowJobWork.findMany({
-    where: { userId },
-    include: { receipt: { include: { purchase: true } }, dyeing: true },
-    orderBy: [{ jobDate: 'desc' }, { jobNo: 'desc' }]
-  });
-  res.json({
-    rows: jobs.map(job => {
+  const [jobs, jobReceipts] = await Promise.all([
+    prisma.stockFlowJobWork.findMany({
+      where: { userId },
+      include: { receipt: { include: { purchase: true } }, dyeing: true },
+      orderBy: [{ jobDate: 'desc' }, { jobNo: 'desc' }]
+    }),
+    prisma.stockFlowJobReceipt.findMany({ where: { userId }, select: { jobWorkId: true, totalPcs: true } })
+  ]);
+  const receivedByJob = new Map();
+  for (const row of jobReceipts) receivedByJob.set(row.jobWorkId, round2((receivedByJob.get(row.jobWorkId) || 0) + row.totalPcs));
+  let rows = jobs.map(job => {
       const allotments = asArray(job.allotments);
+      const programPcs = round2(allotments.reduce((total, allotment) => total + sum(asArray(allotment.programs), program => program.pcs), 0));
+      const receivedPcs = receivedByJob.get(job.id) || 0;
       return {
         id: job.id,
         jobNo: job.jobNo,
@@ -1001,13 +1032,16 @@ router.get('/job-works', ...guard, handle(async (req, res) => {
         supplierName: job.receipt.purchase.supplierName,
         khatas: allotments.map(allotment => allotment.khataName),
         totalPcs: job.totalPcs,
-        programPcs: round2(allotments.reduce((total, allotment) => total + sum(asArray(allotment.programs), program => program.pcs), 0)),
+        programPcs,
+        receivedPcs,
+        pendingPcs: round2(Math.max(0, programPcs - receivedPcs)),
         carriedCost: job.carriedCost,
         jobAmount: job.jobAmount,
         thumb: firstThumb(job.dyeing, job.receipt, job.receipt.purchase)
       };
-    })
   });
+  if (req.query.forReceipt === '1') rows = rows.filter(row => row.pendingPcs > EPS);
+  res.json({ rows });
 }));
 
 router.get('/job-works/source', ...guard, handle(async (req, res) => {
@@ -1023,7 +1057,10 @@ router.get('/job-works/:id', ...guard, handle(async (req, res) => {
   const userId = req.user.userId;
   const job = await prisma.stockFlowJobWork.findFirst({ where: { id: req.params.id, userId } });
   if (!job) throw new FlowError('Job work not found.', 404);
-  const source = await jobSource(userId, { receiptId: job.receiptId, dyeingId: job.dyeingId, excludeJobId: job.id });
+  const [source, received] = await Promise.all([
+    jobSource(userId, { receiptId: job.receiptId, dyeingId: job.dyeingId, excludeJobId: job.id }),
+    programReceived(userId, job.id)
+  ]);
   res.json({
     jobWork: {
       id: job.id,
@@ -1040,7 +1077,8 @@ router.get('/job-works/:id', ...guard, handle(async (req, res) => {
       totalPcs: job.totalPcs,
       carriedCost: job.carriedCost,
       jobAmount: job.jobAmount,
-      source
+      source,
+      receivedByProgram: Object.fromEntries(received)
     }
   });
 }));
@@ -1065,7 +1103,635 @@ router.delete('/job-works/:id', ...guard, handle(async (req, res) => {
   const userId = req.user.userId;
   const existing = await prisma.stockFlowJobWork.findFirst({ where: { id: req.params.id, userId }, select: { id: true } });
   if (!existing) throw new FlowError('Job work not found.', 404);
+  const receipts = await prisma.stockFlowJobReceipt.count({ where: { jobWorkId: existing.id } });
+  if (receipts) throw new FlowError('This job work is already received back. Delete that job work receipt first.', 409);
   await prisma.stockFlowJobWork.delete({ where: { id: existing.id } });
+  res.json({ success: true });
+}));
+
+// ---------- design lookups (steps 5 to 7) ----------
+
+function programsOf(job) {
+  const map = new Map();
+  for (const allotment of asArray(job?.allotments)) {
+    for (const program of asArray(allotment.programs)) {
+      map.set(program.id, {
+        ...program,
+        photos: cleanPhotos(program.photos),
+        khataName: allotment.khataName,
+        allotmentId: allotment.id
+      });
+    }
+  }
+  return map;
+}
+
+async function programReceived(userId, jobWorkId, excludeReceiptId) {
+  const receipts = await prisma.stockFlowJobReceipt.findMany({
+    where: { userId, jobWorkId, ...(excludeReceiptId ? { id: { not: excludeReceiptId } } : {}) },
+    select: { lines: true }
+  });
+  const map = new Map();
+  for (const receipt of receipts) {
+    for (const line of asArray(receipt.lines)) {
+      map.set(line.programId, round2((map.get(line.programId) || 0) + pos(line.pcs)));
+    }
+  }
+  return map;
+}
+
+const stockKey = (jobReceiptId, lineId) => `${jobReceiptId}:${lineId}`;
+
+/** Pcs of each job work receipt line already given for stitching. */
+async function stitchedByLine(userId, excludeStitchingId) {
+  const stitchings = await prisma.stockFlowStitching.findMany({
+    where: { userId, ...(excludeStitchingId ? { id: { not: excludeStitchingId } } : {}) },
+    select: { lines: true }
+  });
+  const map = new Map();
+  for (const stitching of stitchings) {
+    for (const line of asArray(stitching.lines)) {
+      const key = stockKey(line.jobReceiptId, line.jobReceiptLineId);
+      map.set(key, round2((map.get(key) || 0) + pos(line.pcs)));
+    }
+  }
+  return map;
+}
+
+async function stitchReceivedByLine(userId, stitchingId, excludeReceiptId) {
+  const receipts = await prisma.stockFlowStitchReceipt.findMany({
+    where: { userId, stitchingId, ...(excludeReceiptId ? { id: { not: excludeReceiptId } } : {}) },
+    select: { lines: true }
+  });
+  const map = new Map();
+  for (const receipt of receipts) {
+    for (const line of asArray(receipt.lines)) {
+      map.set(line.stitchLineId, round2((map.get(line.stitchLineId) || 0) + pos(line.pcs)));
+    }
+  }
+  return map;
+}
+
+/** Job works with the suit cost they carry (fabric and dyeing), their programs, and earlier photos. */
+async function loadJobs(userId, ids) {
+  const wanted = [...new Set(ids.filter(Boolean))];
+  if (!wanted.length) return new Map();
+  const jobs = await prisma.stockFlowJobWork.findMany({
+    where: { userId, id: { in: wanted } },
+    include: { receipt: { include: { purchase: true } }, dyeing: true }
+  });
+  const map = new Map();
+  for (const job of jobs) {
+    map.set(job.id, {
+      job,
+      summary: costSummary({
+        receiptLines: asArray(job.receipt.lines),
+        suitPcs: job.receipt.suitPcs,
+        perDupattaCharge: job.dyeing?.perDupattaCharge || 0
+      }),
+      programs: programsOf(job),
+      sourcePhotos: [
+        ...photosOf(job.receipt.purchase).map(photo => ({ ...photo, from: 'Fabric purchase' })),
+        ...photosOf(job.receipt).map(photo => ({ ...photo, from: 'Fabric receipt' })),
+        ...(job.dyeing ? photosOf(job.dyeing).map(photo => ({ ...photo, from: 'Dupatta dyeing' })) : [])
+      ]
+    });
+  }
+  return map;
+}
+
+/** One program / design: its name, khatawala, rate, cost per pc till step 5, and its photos. */
+function designInfo(entry, programId, fallback = {}, receiptPhotos = []) {
+  const program = entry?.programs.get(programId);
+  const rate = Number(program?.rate) || 0;
+  const cost = designCostRows({ summary: entry?.summary, programRate: rate });
+  return {
+    designName: program?.name || fallback.designName || '',
+    khataName: program?.khataName || fallback.khataName || '',
+    rate,
+    costRows: cost.rows,
+    costPerPc: cost.total,
+    photos: [
+      ...(program?.photos || []).map(photo => ({ ...photo, from: 'Program' })),
+      ...cleanPhotos(receiptPhotos).map(photo => ({ ...photo, from: 'Job work receipt' }))
+    ]
+  };
+}
+
+function jobBrief(job) {
+  return {
+    id: job.id,
+    jobNo: job.jobNo,
+    jobDate: ymd(job.jobDate),
+    challanNo: job.receipt.purchase.challanNo,
+    supplierName: job.receipt.purchase.supplierName,
+    quality: job.receipt.purchase.quality,
+    receiptNo: job.receipt.receiptNo,
+    dyeingNo: job.dyeing?.dyeingNo ?? null
+  };
+}
+
+// ---------- step 5: job work receipt ----------
+
+async function jobReceiptSource(userId, jobWorkId, excludeReceiptId) {
+  const entry = (await loadJobs(userId, [jobWorkId])).get(jobWorkId);
+  if (!entry) throw new FlowError('That job work was not found.', 404);
+  const received = await programReceived(userId, jobWorkId, excludeReceiptId);
+  const lines = [];
+  for (const [programId, program] of entry.programs) {
+    const givenPcs = pos(program.pcs);
+    if (!givenPcs) continue;
+    const receivedPcs = received.get(programId) || 0;
+    lines.push({
+      ...designInfo(entry, programId),
+      programId,
+      allotmentId: program.allotmentId,
+      givenPcs,
+      receivedPcs,
+      pendingPcs: round2(Math.max(0, givenPcs - receivedPcs))
+    });
+  }
+  return { jobWork: jobBrief(entry.job), summary: entry.summary, photos: entry.sourcePhotos, lines };
+}
+
+async function buildJobReceipt(userId, body, existing) {
+  const jobWorkId = existing ? existing.jobWorkId : text(body.jobWorkId, 40);
+  if (!jobWorkId) throw new FlowError('Import the job work first.');
+  const job = await prisma.stockFlowJobWork.findFirst({ where: { id: jobWorkId, userId } });
+  if (!job) throw new FlowError('That job work was not found.', 404);
+  const receiptDate = dateOnly(body.receiptDate);
+  if (!receiptDate) throw new FlowError('Choose the receipt date.');
+  const programs = programsOf(job);
+  const received = await programReceived(userId, jobWorkId, existing?.id);
+  const keepIds = new Map(asArray(existing?.lines).map(line => [line.programId, line.id]));
+  const lines = [];
+  for (const item of asArray(body.lines)) {
+    const program = programs.get(item?.programId);
+    if (!program) continue;
+    const pcs = pos(item.pcs);
+    if (!pcs) continue;
+    if (lines.some(line => line.programId === item.programId)) throw new FlowError(`${program.name} is listed twice.`);
+    const pending = round2(Math.max(0, pos(program.pcs) - (received.get(item.programId) || 0)));
+    if (pcs > pending + EPS) {
+      throw new FlowError(`${program.name} (${program.khataName}): only ${pending} pcs are pending.`);
+    }
+    lines.push({
+      id: keepIds.get(item.programId) || newId(),
+      programId: item.programId,
+      allotmentId: program.allotmentId,
+      khataName: program.khataName,
+      designName: program.name,
+      pcs
+    });
+  }
+  if (!lines.length) throw new FlowError('Type the pcs received on at least one design.');
+  if (existing) {
+    const stitched = await stitchedByLine(userId);
+    for (const line of asArray(existing.lines)) {
+      const used = stitched.get(stockKey(existing.id, line.id)) || 0;
+      if (!used) continue;
+      const now = lines.find(row => row.id === line.id);
+      if (!now || now.pcs + EPS < used) {
+        throw new FlowError(`${line.designName}: ${used} pcs are already given for stitching, so received cannot be below ${used}.`);
+      }
+    }
+  }
+  return {
+    receiptDate,
+    jobWorkId,
+    remark: text(body.remark, 500) || null,
+    photos: cleanPhotos(body.photos),
+    lines,
+    totalPcs: sum(lines, line => line.pcs)
+  };
+}
+
+router.get('/job-receipts', ...guard, handle(async (req, res) => {
+  const userId = req.user.userId;
+  const [receipts, stitched] = await Promise.all([
+    prisma.stockFlowJobReceipt.findMany({
+      where: { userId },
+      include: { jobWork: { include: { receipt: { include: { purchase: true } } } } },
+      orderBy: [{ receiptDate: 'desc' }, { jobReceiptNo: 'desc' }]
+    }),
+    stitchedByLine(userId)
+  ]);
+  res.json({
+    rows: receipts.map(receipt => {
+      const lines = asArray(receipt.lines);
+      const programs = programsOf(receipt.jobWork);
+      const stitchedPcs = sum(lines, line => stitched.get(stockKey(receipt.id, line.id)) || 0);
+      const programPhoto = lines.map(line => programs.get(line.programId)?.photos?.[0]).find(Boolean);
+      return {
+        id: receipt.id,
+        jobReceiptNo: receipt.jobReceiptNo,
+        receiptDate: ymd(receipt.receiptDate),
+        jobNo: receipt.jobWork.jobNo,
+        challanNo: receipt.jobWork.receipt.purchase.challanNo,
+        supplierName: receipt.jobWork.receipt.purchase.supplierName,
+        designs: lines.map(line => programs.get(line.programId)?.name || line.designName),
+        totalPcs: receipt.totalPcs,
+        stockPcs: round2(Math.max(0, receipt.totalPcs - stitchedPcs)),
+        thumb: firstThumb(receipt) || programPhoto?.thumb || programPhoto?.url
+      };
+    })
+  });
+}));
+
+router.get('/job-receipts/source', ...guard, handle(async (req, res) => {
+  const jobWorkId = text(req.query.jobWorkId, 40);
+  if (!jobWorkId) throw new FlowError('Pick a job work.');
+  res.json({ source: await jobReceiptSource(req.user.userId, jobWorkId, text(req.query.jobReceiptId, 40) || undefined) });
+}));
+
+router.get('/job-receipts/:id', ...guard, handle(async (req, res) => {
+  const userId = req.user.userId;
+  const receipt = await prisma.stockFlowJobReceipt.findFirst({ where: { id: req.params.id, userId } });
+  if (!receipt) throw new FlowError('Job work receipt not found.', 404);
+  const [source, stitched] = await Promise.all([
+    jobReceiptSource(userId, receipt.jobWorkId, receipt.id),
+    stitchedByLine(userId)
+  ]);
+  res.json({
+    jobReceipt: {
+      id: receipt.id,
+      jobReceiptNo: receipt.jobReceiptNo,
+      receiptDate: ymd(receipt.receiptDate),
+      jobWorkId: receipt.jobWorkId,
+      remark: receipt.remark,
+      photos: photosOf(receipt),
+      lines: asArray(receipt.lines).map(line => ({
+        id: line.id,
+        programId: line.programId,
+        designName: line.designName,
+        khataName: line.khataName,
+        pcs: line.pcs,
+        stitchedPcs: stitched.get(stockKey(receipt.id, line.id)) || 0
+      })),
+      totalPcs: receipt.totalPcs,
+      source
+    }
+  });
+}));
+
+router.post('/job-receipts', ...guard, handle(async (req, res) => {
+  const userId = req.user.userId;
+  const data = await buildJobReceipt(userId, req.body || {}, null);
+  const created = await createNumbered('stockFlowJobReceipt', 'jobReceiptNo', userId, data);
+  res.status(201).json({ jobReceipt: { id: created.id, jobReceiptNo: created.jobReceiptNo } });
+}));
+
+router.put('/job-receipts/:id', ...guard, handle(async (req, res) => {
+  const userId = req.user.userId;
+  const existing = await prisma.stockFlowJobReceipt.findFirst({ where: { id: req.params.id, userId } });
+  if (!existing) throw new FlowError('Job work receipt not found.', 404);
+  const data = await buildJobReceipt(userId, req.body || {}, existing);
+  const updated = await prisma.stockFlowJobReceipt.update({ where: { id: existing.id }, data });
+  res.json({ jobReceipt: { id: updated.id, jobReceiptNo: updated.jobReceiptNo } });
+}));
+
+router.delete('/job-receipts/:id', ...guard, handle(async (req, res) => {
+  const userId = req.user.userId;
+  const existing = await prisma.stockFlowJobReceipt.findFirst({ where: { id: req.params.id, userId } });
+  if (!existing) throw new FlowError('Job work receipt not found.', 404);
+  const stitched = await stitchedByLine(userId);
+  if (asArray(existing.lines).some(line => stitched.get(stockKey(existing.id, line.id)))) {
+    throw new FlowError('Designs of this receipt are already given for stitching. Delete that stitching first.', 409);
+  }
+  await prisma.stockFlowJobReceipt.delete({ where: { id: existing.id } });
+  res.json({ success: true });
+}));
+
+// ---------- design stock after step 5 ----------
+
+router.get('/design-stock', ...guard, handle(async (req, res) => {
+  const userId = req.user.userId;
+  const [receipts, stitched] = await Promise.all([
+    prisma.stockFlowJobReceipt.findMany({ where: { userId }, orderBy: [{ receiptDate: 'asc' }, { jobReceiptNo: 'asc' }] }),
+    stitchedByLine(userId, text(req.query.stitchingId, 40) || undefined)
+  ]);
+  const jobs = await loadJobs(userId, receipts.map(receipt => receipt.jobWorkId));
+  const rows = [];
+  for (const receipt of receipts) {
+    const entry = jobs.get(receipt.jobWorkId);
+    if (!entry) continue;
+    for (const line of asArray(receipt.lines)) {
+      const key = stockKey(receipt.id, line.id);
+      const availablePcs = round2(pos(line.pcs) - (stitched.get(key) || 0));
+      if (availablePcs <= EPS) continue;
+      const info = designInfo(entry, line.programId, line, receipt.photos);
+      rows.push({
+        ...info,
+        key,
+        jobReceiptId: receipt.id,
+        jobReceiptLineId: line.id,
+        jobReceiptNo: receipt.jobReceiptNo,
+        receiptDate: ymd(receipt.receiptDate),
+        jobNo: entry.job.jobNo,
+        challanNo: entry.job.receipt.purchase.challanNo,
+        supplierName: entry.job.receipt.purchase.supplierName,
+        receivedPcs: line.pcs,
+        availablePcs,
+        thumb: info.photos[0]?.thumb || firstThumb(entry.job.receipt, entry.job.receipt.purchase)
+      });
+    }
+  }
+  res.json({ rows });
+}));
+
+// ---------- step 6: stitching / jharkan ----------
+
+async function buildStitching(userId, body, existing) {
+  const stitchDate = dateOnly(body.stitchDate);
+  if (!stitchDate) throw new FlowError('Choose the date.');
+  const stitcherName = text(body.stitcherName, 160);
+  if (!stitcherName) throw new FlowError('Type the khatawala / stitching wala name.');
+  const raw = asArray(body.lines);
+  const receiptIds = [...new Set(raw.map(item => text(item?.jobReceiptId, 40)).filter(Boolean))];
+  const [receipts, stitched] = await Promise.all([
+    prisma.stockFlowJobReceipt.findMany({ where: { userId, id: { in: receiptIds } } }),
+    stitchedByLine(userId, existing?.id)
+  ]);
+  const used = new Map();
+  const ids = new Set();
+  const lines = [];
+  for (const item of raw) {
+    const receipt = receipts.find(row => row.id === item?.jobReceiptId);
+    const source = asArray(receipt?.lines).find(line => line.id === item?.jobReceiptLineId);
+    if (!receipt || !source) continue;
+    const pcs = pos(item.pcs);
+    if (!pcs) continue;
+    const key = stockKey(receipt.id, source.id);
+    const total = round2((used.get(key) || 0) + pcs);
+    const available = round2(pos(source.pcs) - (stitched.get(key) || 0));
+    if (total > available + EPS) throw new FlowError(`${source.designName}: only ${available} pcs are in stock.`);
+    used.set(key, total);
+    let id = text(item.id, 40) || newId();
+    if (ids.has(id)) id = newId();
+    ids.add(id);
+    const rates = cleanStitchRates(item.rates);
+    lines.push({
+      id,
+      jobReceiptId: receipt.id,
+      jobReceiptLineId: source.id,
+      designName: source.designName,
+      khataName: source.khataName,
+      pcs,
+      rates,
+      stitchCost: stitchCost(rates),
+      photos: cleanPhotos(item.photos)
+    });
+  }
+  if (!lines.length) throw new FlowError('Import at least one design with pcs.');
+  if (existing) {
+    const received = await stitchReceivedByLine(userId, existing.id);
+    for (const [lineId, pcs] of received) {
+      if (!pcs) continue;
+      const now = lines.find(line => line.id === lineId);
+      const before = asArray(existing.lines).find(line => line.id === lineId);
+      if (!now) throw new FlowError(`${before?.designName || 'A design'} is already received back (${pcs} pcs), so it cannot be removed.`);
+      if (now.pcs + EPS < pcs) throw new FlowError(`${now.designName}: ${pcs} pcs are already received back, so it cannot be below ${pcs}.`);
+    }
+  }
+  return {
+    stitchDate,
+    stitcherName,
+    remark: text(body.remark, 500) || null,
+    photos: cleanPhotos(body.photos),
+    lines,
+    totalPcs: sum(lines, line => line.pcs),
+    stitchAmount: sum(lines, line => line.pcs * line.stitchCost)
+  };
+}
+
+async function stitchingView(stitching, excludeReceiptId) {
+  const lines = asArray(stitching.lines);
+  const receipts = await prisma.stockFlowJobReceipt.findMany({
+    where: { userId: stitching.userId, id: { in: [...new Set(lines.map(line => line.jobReceiptId))] } }
+  });
+  const [jobs, stitched, received] = await Promise.all([
+    loadJobs(stitching.userId, receipts.map(receipt => receipt.jobWorkId)),
+    stitchedByLine(stitching.userId, stitching.id),
+    stitchReceivedByLine(stitching.userId, stitching.id, excludeReceiptId)
+  ]);
+  return {
+    id: stitching.id,
+    stitchNo: stitching.stitchNo,
+    stitchDate: ymd(stitching.stitchDate),
+    stitcherName: stitching.stitcherName,
+    remark: stitching.remark,
+    photos: photosOf(stitching),
+    totalPcs: stitching.totalPcs,
+    stitchAmount: stitching.stitchAmount,
+    lines: lines.map(line => {
+      const receipt = receipts.find(row => row.id === line.jobReceiptId);
+      const source = asArray(receipt?.lines).find(row => row.id === line.jobReceiptLineId);
+      const entry = receipt ? jobs.get(receipt.jobWorkId) : null;
+      const info = designInfo(entry, source?.programId, line, receipt?.photos);
+      const rates = cleanStitchRates(line.rates);
+      const final = designCostRows({ summary: entry?.summary, programRate: info.rate, rates });
+      const got = received.get(line.id) || 0;
+      return {
+        ...info,
+        id: line.id,
+        jobReceiptId: line.jobReceiptId,
+        jobReceiptLineId: line.jobReceiptLineId,
+        jobReceiptNo: receipt?.jobReceiptNo || 0,
+        pcs: line.pcs,
+        availablePcs: round2(pos(source?.pcs) - (stitched.get(stockKey(line.jobReceiptId, line.jobReceiptLineId)) || 0)),
+        rates,
+        stitchCost: stitchCost(rates),
+        linePhotos: cleanPhotos(line.photos),
+        receivedPcs: got,
+        pendingPcs: round2(Math.max(0, pos(line.pcs) - got)),
+        finalRows: final.rows,
+        finalCost: final.total
+      };
+    })
+  };
+}
+
+router.get('/stitchings', ...guard, handle(async (req, res) => {
+  const userId = req.user.userId;
+  const [stitchings, receipts] = await Promise.all([
+    prisma.stockFlowStitching.findMany({ where: { userId }, orderBy: [{ stitchDate: 'desc' }, { stitchNo: 'desc' }] }),
+    prisma.stockFlowStitchReceipt.findMany({ where: { userId }, select: { stitchingId: true, totalPcs: true } })
+  ]);
+  const receivedBy = new Map();
+  for (const row of receipts) receivedBy.set(row.stitchingId, round2((receivedBy.get(row.stitchingId) || 0) + row.totalPcs));
+  let rows = stitchings.map(stitching => {
+    const lines = asArray(stitching.lines);
+    const receivedPcs = receivedBy.get(stitching.id) || 0;
+    const photo = lines.map(line => cleanPhotos(line.photos)[0]).find(Boolean);
+    return {
+      id: stitching.id,
+      stitchNo: stitching.stitchNo,
+      stitchDate: ymd(stitching.stitchDate),
+      stitcherName: stitching.stitcherName,
+      designs: lines.map(line => line.designName),
+      totalPcs: stitching.totalPcs,
+      receivedPcs,
+      pendingPcs: round2(Math.max(0, stitching.totalPcs - receivedPcs)),
+      stitchAmount: stitching.stitchAmount,
+      thumb: firstThumb(stitching) || photo?.thumb || photo?.url
+    };
+  });
+  if (req.query.forReceipt === '1') rows = rows.filter(row => row.pendingPcs > EPS);
+  res.json({ rows });
+}));
+
+router.get('/stitchings/:id', ...guard, handle(async (req, res) => {
+  const userId = req.user.userId;
+  const stitching = await prisma.stockFlowStitching.findFirst({ where: { id: req.params.id, userId } });
+  if (!stitching) throw new FlowError('Stitching not found.', 404);
+  res.json({ stitching: await stitchingView(stitching, text(req.query.stitchReceiptId, 40) || undefined) });
+}));
+
+router.post('/stitchings', ...guard, handle(async (req, res) => {
+  const userId = req.user.userId;
+  const data = await buildStitching(userId, req.body || {}, null);
+  const created = await createNumbered('stockFlowStitching', 'stitchNo', userId, data);
+  res.status(201).json({ stitching: { id: created.id, stitchNo: created.stitchNo } });
+}));
+
+router.put('/stitchings/:id', ...guard, handle(async (req, res) => {
+  const userId = req.user.userId;
+  const existing = await prisma.stockFlowStitching.findFirst({ where: { id: req.params.id, userId } });
+  if (!existing) throw new FlowError('Stitching not found.', 404);
+  const data = await buildStitching(userId, req.body || {}, existing);
+  const updated = await prisma.stockFlowStitching.update({ where: { id: existing.id }, data });
+  res.json({ stitching: { id: updated.id, stitchNo: updated.stitchNo } });
+}));
+
+router.delete('/stitchings/:id', ...guard, handle(async (req, res) => {
+  const userId = req.user.userId;
+  const existing = await prisma.stockFlowStitching.findFirst({ where: { id: req.params.id, userId }, select: { id: true } });
+  if (!existing) throw new FlowError('Stitching not found.', 404);
+  const receipts = await prisma.stockFlowStitchReceipt.count({ where: { stitchingId: existing.id } });
+  if (receipts) throw new FlowError('This stitching is already received back. Delete that stitching receipt first.', 409);
+  await prisma.stockFlowStitching.delete({ where: { id: existing.id } });
+  res.json({ success: true });
+}));
+
+// ---------- step 7: stitching receipt ----------
+
+async function buildStitchReceipt(userId, body, existing) {
+  const stitchingId = existing ? existing.stitchingId : text(body.stitchingId, 40);
+  if (!stitchingId) throw new FlowError('Import the stitching first.');
+  const stitching = await prisma.stockFlowStitching.findFirst({ where: { id: stitchingId, userId } });
+  if (!stitching) throw new FlowError('That stitching was not found.', 404);
+  const receiptDate = dateOnly(body.receiptDate);
+  if (!receiptDate) throw new FlowError('Choose the receipt date.');
+  const sourceLines = asArray(stitching.lines);
+  const received = await stitchReceivedByLine(userId, stitchingId, existing?.id);
+  const keep = new Map(asArray(existing?.lines).map(line => [line.stitchLineId, line]));
+  const lines = [];
+  for (const item of asArray(body.lines)) {
+    const source = sourceLines.find(line => line.id === item?.stitchLineId);
+    if (!source) continue;
+    const pcs = pos(item.pcs);
+    if (!pcs) continue;
+    if (lines.some(line => line.stitchLineId === source.id)) throw new FlowError(`${source.designName} is listed twice.`);
+    const pending = round2(Math.max(0, pos(source.pcs) - (received.get(source.id) || 0)));
+    if (pcs > pending + EPS) throw new FlowError(`${source.designName}: only ${pending} pcs are pending.`);
+    const before = keep.get(source.id);
+    lines.push({
+      id: before?.id || newId(),
+      stitchLineId: source.id,
+      designName: source.designName,
+      pcs,
+      finalPhotos: cleanPhotos(item.finalPhotos),
+      exportedAt: before?.exportedAt || null
+    });
+  }
+  if (!lines.length) throw new FlowError('Type the pcs received on at least one design.');
+  return {
+    receiptDate,
+    stitchingId,
+    remark: text(body.remark, 500) || null,
+    photos: cleanPhotos(body.photos),
+    lines,
+    totalPcs: sum(lines, line => line.pcs)
+  };
+}
+
+router.get('/stitch-receipts', ...guard, handle(async (req, res) => {
+  const userId = req.user.userId;
+  const receipts = await prisma.stockFlowStitchReceipt.findMany({
+    where: { userId },
+    include: { stitching: { select: { stitchNo: true, stitcherName: true } } },
+    orderBy: [{ receiptDate: 'desc' }, { stitchReceiptNo: 'desc' }]
+  });
+  res.json({
+    rows: receipts.map(receipt => {
+      const lines = asArray(receipt.lines);
+      const photo = lines.map(line => cleanPhotos(line.finalPhotos)[0]).find(Boolean);
+      return {
+        id: receipt.id,
+        stitchReceiptNo: receipt.stitchReceiptNo,
+        receiptDate: ymd(receipt.receiptDate),
+        stitchNo: receipt.stitching.stitchNo,
+        stitcherName: receipt.stitching.stitcherName,
+        designs: lines.map(line => line.designName),
+        totalPcs: receipt.totalPcs,
+        exportedCount: lines.filter(line => line.exportedAt).length,
+        thumb: photo?.thumb || photo?.url || firstThumb(receipt)
+      };
+    })
+  });
+}));
+
+router.get('/stitch-receipts/:id', ...guard, handle(async (req, res) => {
+  const userId = req.user.userId;
+  const receipt = await prisma.stockFlowStitchReceipt.findFirst({ where: { id: req.params.id, userId }, include: { stitching: true } });
+  if (!receipt) throw new FlowError('Stitching receipt not found.', 404);
+  res.json({
+    stitchReceipt: {
+      id: receipt.id,
+      stitchReceiptNo: receipt.stitchReceiptNo,
+      receiptDate: ymd(receipt.receiptDate),
+      stitchingId: receipt.stitchingId,
+      remark: receipt.remark,
+      photos: photosOf(receipt),
+      lines: asArray(receipt.lines).map(line => ({ ...line, finalPhotos: cleanPhotos(line.finalPhotos) })),
+      totalPcs: receipt.totalPcs,
+      stitching: await stitchingView(receipt.stitching, receipt.id)
+    }
+  });
+}));
+
+router.post('/stitch-receipts', ...guard, handle(async (req, res) => {
+  const userId = req.user.userId;
+  const data = await buildStitchReceipt(userId, req.body || {}, null);
+  const created = await createNumbered('stockFlowStitchReceipt', 'stitchReceiptNo', userId, data);
+  res.status(201).json({ stitchReceipt: { id: created.id, stitchReceiptNo: created.stitchReceiptNo } });
+}));
+
+router.put('/stitch-receipts/:id', ...guard, handle(async (req, res) => {
+  const userId = req.user.userId;
+  const existing = await prisma.stockFlowStitchReceipt.findFirst({ where: { id: req.params.id, userId } });
+  if (!existing) throw new FlowError('Stitching receipt not found.', 404);
+  const data = await buildStitchReceipt(userId, req.body || {}, existing);
+  const updated = await prisma.stockFlowStitchReceipt.update({ where: { id: existing.id }, data });
+  res.json({ stitchReceipt: { id: updated.id, stitchReceiptNo: updated.stitchReceiptNo } });
+}));
+
+/** Marks a finished design as sent to the catalogue upload. */
+router.post('/stitch-receipts/:id/exported', ...guard, handle(async (req, res) => {
+  const userId = req.user.userId;
+  const existing = await prisma.stockFlowStitchReceipt.findFirst({ where: { id: req.params.id, userId } });
+  if (!existing) throw new FlowError('Stitching receipt not found.', 404);
+  const lineId = text(req.body?.lineId, 40);
+  const lines = asArray(existing.lines).map(line => (line.id === lineId ? { ...line, exportedAt: new Date().toISOString() } : line));
+  await prisma.stockFlowStitchReceipt.update({ where: { id: existing.id }, data: { lines } });
+  res.json({ success: true });
+}));
+
+router.delete('/stitch-receipts/:id', ...guard, handle(async (req, res) => {
+  const userId = req.user.userId;
+  const existing = await prisma.stockFlowStitchReceipt.findFirst({ where: { id: req.params.id, userId }, select: { id: true } });
+  if (!existing) throw new FlowError('Stitching receipt not found.', 404);
+  await prisma.stockFlowStitchReceipt.delete({ where: { id: existing.id } });
   res.json({ success: true });
 }));
 

@@ -24,6 +24,8 @@ interface Props {
   supplierNameOptions?: string[];
   karigarNameOptions?: string[];
   onCatalogueRenamed?: (catalogueId: string, name: string) => void;
+  /** New design filled from elsewhere (stock and cost workflow): photo, name, stock and costing. */
+  prefill?: Pick<TextileDesign, 'name' | 'image' | 'stockQuantity' | 'stockUnit' | 'costingDetails'> | null;
 }
 
 export const UploadForm: React.FC<Props> = ({
@@ -34,7 +36,8 @@ export const UploadForm: React.FC<Props> = ({
   materialNameOptions = [],
   supplierNameOptions = [],
   karigarNameOptions = [],
-  onCatalogueRenamed
+  onCatalogueRenamed,
+  prefill = null
 }) => {
   const emptyCostingDetails: DesignCostingDetails = { materials: [], jobs: [], otherCosts: [] };
   const [preview, setPreview] = useState<string | null>(initialData?.image || null);
@@ -140,12 +143,12 @@ export const UploadForm: React.FC<Props> = ({
     } else {
       // Reset form when not editing
       setFormData({
-        name: '',
+        name: prefill?.name || '',
         catalogueId: '',
         basePrice: '',
         color: '',
-        stockQuantity: '',
-        stockUnit: 'pcs',
+        stockQuantity: prefill?.stockQuantity ? String(prefill.stockQuantity) : '',
+        stockUnit: prefill?.stockUnit === 'mtrs' ? 'mtrs' : 'pcs',
         pcsPerParcel: '',
         moq: '',
         fabric: '',
@@ -153,7 +156,7 @@ export const UploadForm: React.FC<Props> = ({
       });
       setAdditionalPrices([]);
       setCalculatedPriceOverrides({});
-      setPreview(null);
+      setPreview(prefill?.image || null);
       setGeneratedModels([]);
       setGeneratingSlots(null);
       setAiModellingEnabled(false);
@@ -164,10 +167,10 @@ export const UploadForm: React.FC<Props> = ({
       setCurrentColor('#ff0000');
       setCropSource(null);
       setPhotoEnhancement(null);
-      setCostingEnabled(false);
-      setCostingDetails(emptyCostingDetails);
+      setCostingEnabled(Boolean(prefill?.costingDetails));
+      setCostingDetails(prefill?.costingDetails || emptyCostingDetails);
     }
-  }, [initialData]);
+  }, [initialData, prefill]);
 
   const loadCatalogues = async () => {
     try {

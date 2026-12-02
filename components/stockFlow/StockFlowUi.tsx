@@ -2,11 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Camera, ChevronRight, ImagePlus, Loader2, Search, X } from 'lucide-react';
 import { stockFlowApi } from '../../services/api';
 import { prepareBillImage } from '../../utils/photoEntry';
-import { CostSummary, FlowPhoto, flowMoney } from '../../utils/stockFlowCost';
+import { CostRow, CostSummary, FlowPhoto, flowMoney } from '../../utils/stockFlowCost';
 import { ErpSession } from '../../types';
 import { ErpTopMenu } from '../ErpTopMenu';
 
-export type FlowStep = 'purchase' | 'receipt' | 'dyeing' | 'job-work';
+export type FlowStep = 'purchase' | 'receipt' | 'dyeing' | 'job-work' | 'job-receipt' | 'stitching' | 'stitch-receipt';
 
 export const FLOW_STEPS: Array<{ key: FlowStep; no: number; title: string; short: string; description: string }> = [
   {
@@ -35,7 +35,28 @@ export const FLOW_STEPS: Array<{ key: FlowStep; no: number; title: string; short
     no: 4,
     title: 'Job Work (Khatawala)',
     short: 'Job work',
-    description: 'Give pcs to khatawalas, split them into programs, and cost each program.'
+    description: 'Give pcs to khatawalas, split them into programs / designs, and cost each design.'
+  },
+  {
+    key: 'job-receipt',
+    no: 5,
+    title: 'Job Work Receipt',
+    short: 'Job receipt',
+    description: 'Pcs of each design received back from the khatawala, and what is still pending.'
+  },
+  {
+    key: 'stitching',
+    no: 6,
+    title: 'Stitching / Jharkan',
+    short: 'Stitching',
+    description: 'Give designs in stock for top, dupatta and bottom stitching, jharkan and misc.'
+  },
+  {
+    key: 'stitch-receipt',
+    no: 7,
+    title: 'Stitching Receipt',
+    short: 'Ready',
+    description: 'Finished designs with the final photo, full suit cost, and export to the catalogue.'
   }
 ];
 
@@ -488,6 +509,50 @@ export const ListHeader: React.FC<{
       {newLabel}
     </button>
   </div>
+);
+
+/** Photos carried with a design, grouped by the step they came from. */
+export const DesignPhotos: React.FC<{ photos: Array<FlowPhoto & { from: string }> }> = ({ photos }) => {
+  const groups: Array<{ from: string; photos: FlowPhoto[] }> = [];
+  for (const photo of photos) {
+    const group = groups.find(row => row.from === photo.from);
+    if (group) group.photos.push(photo);
+    else groups.push({ from: photo.from, photos: [photo] });
+  }
+  return <CarriedPhotos groups={groups} />;
+};
+
+/** Cost of one pc of a design, line by line. */
+export const DesignCostTable: React.FC<{ rows: CostRow[]; total: number; totalLabel?: string }> = ({
+  rows,
+  total,
+  totalLabel = 'Cost per pc'
+}) => (
+  <div className="divide-y divide-slate-100 rounded-xl bg-slate-50 px-3 text-sm">
+    {rows.map(row => (
+      <div key={row.label} className="flex items-center justify-between py-1.5">
+        <span className="font-semibold text-slate-600">{row.label}</span>
+        <span className="font-bold tabular-nums text-slate-800">{flowMoney(row.perPc)}</span>
+      </div>
+    ))}
+    <div className="flex items-center justify-between py-2">
+      <span className="font-black text-slate-900">{totalLabel}</span>
+      <span className="text-base font-black tabular-nums text-teal-800">{flowMoney(total)}</span>
+    </div>
+  </div>
+);
+
+export const Chip: React.FC<{ tone?: 'amber' | 'teal' | 'slate' | 'emerald'; children: React.ReactNode }> = ({ tone = 'slate', children }) => (
+  <span
+    className={`rounded-full px-2 py-0.5 text-[11px] font-black ${
+      tone === 'amber' ? 'bg-amber-50 text-amber-800'
+        : tone === 'teal' ? 'bg-teal-50 text-teal-800'
+          : tone === 'emerald' ? 'bg-emerald-50 text-emerald-700'
+            : 'bg-white text-slate-600'
+    }`}
+  >
+    {children}
+  </span>
 );
 
 export const CostCard: React.FC<{
