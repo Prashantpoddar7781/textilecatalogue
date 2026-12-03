@@ -20,6 +20,7 @@ import { repairEmpireBankAllocations } from './repairEmpireBankAllocations.mjs';
 import { divertPoonamFinishSales, linkPoonamFinishSalesOrders } from './repairSalesSeriesMove.mjs';
 import { repairPartyStatesFromGstin, repairWorkDespatchLinks } from './repairEmpireWorkLinks.mjs';
 import { getStateCodeFromName, getStateFromGstin } from '../utils/gstCalculation.js';
+import { postingSaleOrPurchaseAccount } from '../constants/erpTransactionPostingRules.js';
 import { qualItemFields, replaceItemFieldOptions } from '../utils/itemFieldOptions.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -49,8 +50,8 @@ const BANK_BILL = new Set(['XX', 'OA', 'OF']);
 const NOTE = {
   P91: ['credit', 'sales'],
   S91: ['debit', 'sales'],
-  S66: ['credit', 'sales'],
-  P66: ['debit', 'sales'],
+  S66: ['debit', 'tds'],
+  P66: ['credit', 'tds'],
   S77: ['credit', 'sales'],
   P77: ['debit', 'purchase'],
   S92: ['debit', 'purchase'],
@@ -940,6 +941,7 @@ async function main() {
       const [noteKind, noteSide] = NOTE[code];
       const customer = customerByName.get(norm(partyName));
       const supplier = supplierByName.get(norm(partyName));
+      const tdsSeries = code === 'S66' ? 'DEBIT NOTE (TDS)' : code === 'P66' ? 'CREDIT NOTE (TDS)' : '';
       notes.push({
         userId,
         noteKind,
@@ -950,10 +952,12 @@ async function main() {
         voucherNumber: vno || null,
         noteNumber: billNo,
         noteDate: when,
-        partyType: customer ? 'customer' : 'supplier',
+        partyType: noteSide === 'tds' ? 'supplier' : (customer ? 'customer' : 'supplier'),
         partyName,
-        customerId: customer?.id || null,
+        customerId: noteSide === 'tds' ? null : (customer?.id || null),
         supplierId: supplier?.id || null,
+        purchaseType: tdsSeries || null,
+        saleAccount: tdsSeries ? (postingSaleOrPurchaseAccount(tdsSeries) || null) : null,
         placeOfSupply: party?.state || null,
         pieces: round(num(bill.TOTPCS)),
         quantity: round(num(bill.TOTMTS)),

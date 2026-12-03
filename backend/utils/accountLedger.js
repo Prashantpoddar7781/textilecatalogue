@@ -31,6 +31,18 @@ import {
   unadjCopiesJournal
 } from '../constants/bankCashSeries.js';
 import { matchesNoteParty, noteLedgerAccount, noteLedgerVoucher } from './creditDebitNotes.js';
+
+/**
+ * Series XX is Empire's memo of cash the bank receipt or bank payment already
+ * posted. UNADJ PAYMENT rows (`[E:XX:]`, bill `589 B` / `28B`) are that memo.
+ * Posting them again doubles a supplier payment and cancels a customer receipt.
+ * The live B1/B2 voucher stays on the ledger.
+ */
+function isUnadjustedCopy(entry) {
+  const type = String(entry?.transactionType || '').trim().toUpperCase();
+  if (type === 'UNADJ PAYMENT' || type === 'UNADJ RECEIPT') return true;
+  return /\[E:XX:/i.test(String(entry?.remarks || ''));
+}
 import { JOURNAL_TRANSACTION_TYPE } from './journalVouchers.js';
 import { empireVoucherLabel } from './seriesVoucherNumbers.js';
 import {
@@ -1174,8 +1186,6 @@ async function buildPurchaseNominalLedger(prisma, userId, accountName, { fromDat
       ? postedBillRupee((Number(bill.taxableAmount) || 0) + tax)
       : amount;
     if (!(invoice > 0)) continue;
-    const disc = resolveDiscountJournal(bill.transactionType, bill.discountAmount);
-    const mainAmount = disc ? roundMoney(invoice + disc.amount) : invoice;
     const date = bill.billDate || bill.createdAt;
     const day = calendarDay(date);
     if (fromDay && day < fromDay) continue;
@@ -1193,8 +1203,8 @@ async function buildPurchaseNominalLedger(prisma, userId, accountName, { fromDat
       account: party,
       particulars: remark,
       remarks: remark,
-      debitAmount: isReturn ? 0 : mainAmount,
-      creditAmount: isReturn ? mainAmount : 0
+      debitAmount: isReturn ? 0 : invoice,
+      creditAmount: isReturn ? invoice : 0
     }, { igst, cgst, sgst }, !isReturn);
   }
 
@@ -1685,8 +1695,6 @@ export async function buildCompanySelfLedger(prisma, userId, { fromDate, toDate 
     const amount = postedPurchaseAmount(bill);
     if (amount <= 0) continue;
     const purchaseReturn = isPurchaseReturn(bill.transactionType);
-    const disc = resolveDiscountJournal(bill.transactionType, bill.discountAmount);
-    const mainAmount = disc ? roundMoney(amount + disc.amount) : amount;
     const paidInfo = paidByBill.get(bill.id);
     const paidOn = !purchaseReturn && paidInfo && coversRoundedBill(amount, paidInfo.amount)
       ? formatPaidOnRemark(paidInfo.date)
@@ -1703,8 +1711,8 @@ export async function buildCompanySelfLedger(prisma, userId, { fromDate, toDate 
         ? `Purchase return #${bill.billNumber || bill.typeBillNumber || '-'}`
         : `Purchase bill #${bill.billNumber || bill.typeBillNumber || '-'}`),
       remarks: paidOn,
-      debitAmount: purchaseReturn ? mainAmount : 0,
-      creditAmount: purchaseReturn ? 0 : mainAmount
+      debitAmount: purchaseReturn ? amount : 0,
+      creditAmount: purchaseReturn ? 0 : amount
     }, bill.supplier?.name || bill.supplierName));
   }
 
@@ -1924,7 +1932,7 @@ export async function buildCompanySelfLedger(prisma, userId, { fromDate, toDate 
   }
 
   for (const entry of bankEntries) {
-    if (unadjCopiesJournal(entry, journals)) continue;
+    if (isUnadjustedCopy(entry) || unadjCopiesJournal(entry, journals)) continue;
     const row = bankEntryLedgerRow(entry, settlementByUnadjId);
     if ((row.debitAmount || 0) + (row.creditAmount || 0) <= 0) continue;
     rawEntries.push(companyRow(row, entry.partyName));
@@ -2133,7 +2141,7 @@ export async function buildCustomerLedger(prisma, userId, partyName, options = {
   const partyReceipts = [];
   for (const entry of bankEntries) {
     if (!matchesPartyName({ buyerName: entry.partyName, customer: null }, partyName)) continue;
-    if (unadjCopiesJournal(entry, customerJournals)) continue;
+    if (isUnadjustedCopy(entry) || unadjCopiesJournal(entry, customerJournals)) continue;
     const row = bankEntryLedgerRow(entry, settlementByUnadjId);
     if ((row.debitAmount || 0) + (row.creditAmount || 0) <= 0) continue;
     rawEntries.push(row);
@@ -2201,8 +2209,6 @@ export async function buildSupplierLedger(prisma, userId, supplierId, options = 
     const amount = postedPurchaseAmount(bill);
     if (amount <= 0) continue;
     const purchaseReturn = isPurchaseReturn(bill.transactionType);
-    const disc = resolveDiscountJournal(bill.transactionType, bill.discountAmount);
-    const mainAmount = disc ? roundMoney(amount + disc.amount) : amount;
     const paidInfo = paidByBill.get(bill.id);
     const paidOn = !purchaseReturn && paidInfo && coversRoundedBill(amount, paidInfo.amount)
       ? formatPaidOnRemark(paidInfo.date)
@@ -2221,24 +2227,10 @@ export async function buildSupplierLedger(prisma, userId, supplierId, options = 
           ? `Expense ${bill.transactionType || ''} #${bill.billNumber || bill.typeBillNumber || '-'}${bill.purchaseAccount ? ` · ${bill.purchaseAccount}` : ''}`
           : `Purchase bill #${bill.billNumber || bill.typeBillNumber || '-'}`),
       remarks: paidOn,
-      debitAmount: purchaseReturn ? mainAmount : 0,
-      creditAmount: purchaseReturn ? 0 : mainAmount,
+      debitAmount: purchaseReturn ? amount : 0,
+      creditAmount: purchaseReturn ? 0 : amount,
       lineCount: Array.isArray(bill.lineItems) ? bill.lineItems.length : 0
     });
-    if (disc) {
-      rawEntries.push({
-        id: `bill-discount-${bill.id}`,
-        sourceType: 'purchase_bill_discount',
-        sourceId: bill.id,
-        date: bill.billDate || bill.createdAt,
-        voucherNumber: bill.voucherNumber || '-',
-        billNumber: bill.billNumber || String(bill.typeBillNumber || '-'),
-        account: disc.account,
-        particulars: `Discount on ${purchaseReturn ? 'return' : 'bill'} #${bill.billNumber || bill.typeBillNumber || '-'}`,
-        debitAmount: purchaseReturn ? 0 : disc.amount,
-        creditAmount: purchaseReturn ? disc.amount : 0
-      });
-    }
   }
 
   const greyPurchases = await prisma.greyPurchase.findMany({
@@ -2522,7 +2514,7 @@ export async function buildSupplierLedger(prisma, userId, supplierId, options = 
   const settlementByUnadjId = unadjSettlementInfo(bankEntries);
   for (const entry of bankEntries) {
     if (!matchesSupplierName(entry.partyName, supplier.name)) continue;
-    if (unadjCopiesJournal(entry, supplierJournals)) continue;
+    if (isUnadjustedCopy(entry) || unadjCopiesJournal(entry, supplierJournals)) continue;
     const row = bankEntryLedgerRow(entry, settlementByUnadjId);
     if ((row.debitAmount || 0) + (row.creditAmount || 0) <= 0) continue;
     // Supplier party ledger: payment debits the party (clears CR), receipt credits.
