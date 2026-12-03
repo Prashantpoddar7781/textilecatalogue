@@ -759,8 +759,8 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
       if (!amountTouched || billSum <= 0) {
         return pending;
       }
-      const needed = roundMoneyLocal(Math.max(billSum - deductSum - received, 0));
-      if (needed <= 0) {
+      const excess = roundMoneyLocal(billSum - deductSum - received);
+      if (Math.abs(excess) <= 0.05) {
         alert(
           form.entryType === 'receipt'
             ? 'Bills already match Rec. Amt. This adjustment is not needed.'
@@ -768,7 +768,9 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
         );
         return null;
       }
-      return Math.min(pending, needed);
+      // Bills still short of the amount: the note or unadj can be picked, then more bills.
+      if (excess < 0) return pending;
+      return Math.min(pending, excess);
     }
 
     if (!amountTouched || received <= 0) {
@@ -1462,7 +1464,12 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                       Bills exceed {form.entryType === 'receipt' ? 'Rec' : 'Paid'} by {formatMoney(summary.adjustLess)} — Type U, J, C or D to pick Unadj / Journal / note, or lower Adjust.
                     </p>
                   )}
-                  {summary.unadjAvailable > 0 && summary.adjustLess <= 0.05 && (
+                  {summary.adjustAdd > 0.05 && (
+                    <p className="mt-1 text-[11px] font-semibold text-amber-800">
+                      {formatMoney(summary.adjustAdd)} still open — pick more bills. A note or Unadj can be picked too.
+                    </p>
+                  )}
+                  {summary.unadjAvailable > 0 && summary.adjustLess <= 0.05 && summary.adjustAdd <= 0.05 && (
                     <p className="mt-1 text-[11px] font-semibold text-violet-700">
                       Unadj. pending: {formatMoney(summary.unadjAvailable)} — Type U then pick in Bill No.
                     </p>
