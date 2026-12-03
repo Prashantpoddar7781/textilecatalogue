@@ -1482,6 +1482,38 @@ export const creditDebitNotesApi = {
   }
 };
 
+export const purchaseGoods194qApi = {
+  get: async (month: string, all: boolean) => {
+    return request<{
+      month: string;
+      from: string;
+      to: string;
+      fyStart: string;
+      threshold: number;
+      tdsPercent: number;
+      all: boolean;
+      rows: Array<{
+        supplierId: string | null;
+        partyName: string;
+        pan: string;
+        purchaseEarlier: number;
+        purchasePeriod: number;
+        totalPurchase: number;
+        tdsApplicable: number;
+        tdsPercent: number;
+        tdsAmount: number;
+      }>;
+      totals: {
+        purchaseEarlier: number;
+        purchasePeriod: number;
+        totalPurchase: number;
+        tdsApplicable: number;
+        tdsAmount: number;
+      };
+    }>(`/reports/purchase-goods-194q?month=${encodeURIComponent(month)}&all=${all ? '1' : '0'}`);
+  }
+};
+
 export const journalVouchersApi = {
   getNextVoucher: async (year?: string) => {
     const query = year ? `?year=${encodeURIComponent(year)}` : '';

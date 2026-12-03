@@ -59,6 +59,8 @@ import { OutstandingPaymentReportPage } from './components/OutstandingPaymentRep
 import { BillWiseOutstandingPage } from './components/BillWiseOutstandingPage';
 import { ErpExpensesPage } from './components/ErpExpensesPage';
 import { CreditDebitNotePage } from './components/CreditDebitNotePage';
+import { TdsNotePage } from './components/TdsNotePage';
+import { PurchaseGoods194qPage } from './components/PurchaseGoods194qPage';
 import { JournalVoucherPage } from './components/JournalVoucherPage';
 import { parseNoteTypeFromPath } from './constants/creditDebitNoteTypes';
 import { BankEntriesPage } from './components/BankEntriesPage';
@@ -175,6 +177,7 @@ const App: React.FC = () => {
   const erpAccountsMasterMatch = pathname.match(/^\/erp\/masters\/accounts\/?$/);
   const erpItemsMasterMatch = pathname.match(/^\/erp\/masters\/items\/?$/);
   const erpOutstandingReportMatch = pathname.match(/^\/erp\/reports\/outstanding\/?$/);
+  const erpPurchaseGoods194qMatch = pathname.match(/^\/erp\/reports\/purchase-goods-194q\/?$/);
   const erpBillOutstandingReportMatch = pathname.match(/^\/erp\/reports\/outstanding-bills\/?$/);
   const erpNotesHubMatch = pathname.match(/^\/erp\/notes\/?$/);
   const erpNotesMatch = pathname.match(/^\/erp\/notes\/([^/]+)\/?$/);
@@ -194,6 +197,7 @@ const App: React.FC = () => {
     || erpAccountsMasterMatch
     || erpItemsMasterMatch
     || erpOutstandingReportMatch
+    || erpPurchaseGoods194qMatch
     || erpBillOutstandingReportMatch
     || erpNotesHubMatch || erpNotesMatch || erpJournalMatch || erpEwayMatch || erpEinvoiceMatch || erpLrEntryMatch || erpCommissionMatch || erpCommissionReportMatch || supplierLedgerMatch
   );
@@ -1322,6 +1326,15 @@ const App: React.FC = () => {
     );
   }
 
+  if (erpPurchaseGoods194qMatch) {
+    return (
+      <PurchaseGoods194qPage
+        erpSession={erpSession}
+        onBack={() => { window.location.href = '/erp'; }}
+      />
+    );
+  }
+
   if (erpOutstandingReportMatch) {
     return (
       <OutstandingPaymentReportPage
@@ -1423,6 +1436,15 @@ const App: React.FC = () => {
         onBack={() => { window.location.href = '/erp/purchase'; }}
         moduleTitle="Scan Purchase Bill"
         erpMode
+      />
+    );
+  }
+
+  if (erpNotesMatch && erpNotesMatch[1].toLowerCase() === 'tds') {
+    return (
+      <TdsNotePage
+        erpSession={erpSession}
+        onBack={() => { window.location.href = '/erp'; }}
       />
     );
   }

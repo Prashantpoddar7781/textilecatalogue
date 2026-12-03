@@ -1164,7 +1164,7 @@ export interface CreditDebitNote {
   id: string;
   userId: string;
   noteKind: 'credit' | 'debit';
-  noteSide: 'sales' | 'purchase';
+  noteSide: 'sales' | 'purchase' | 'tds';
   companyName?: string | null;
   voucherNumber?: number | null;
   noteNumber?: string | null;

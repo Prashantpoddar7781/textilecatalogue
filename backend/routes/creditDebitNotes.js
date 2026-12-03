@@ -8,7 +8,7 @@ import { getCurrentAccountingYear, parseAccountingYear } from '../utils/accounti
 import { postingSaleOrPurchaseAccount } from '../constants/erpTransactionPostingRules.js';
 import { resolveCustomerForEntry, resolveSupplierForEntry } from '../utils/partyMaster.js';
 import { calculateNoteTotals } from '../utils/gstCalculation.js';
-import { postedBillRupee, roundMoney } from '../utils/orderBilling.js';
+import { postedBillRupee, roundMoney, roundTdsRupee } from '../utils/orderBilling.js';
 import { bankAdjustmentBlock } from '../utils/voucherDelete.js';
 
 const router = express.Router();
@@ -207,6 +207,40 @@ function normalizePayload(body, businessState) {
   };
 }
 
+const TDS_194Q_RATE = 0.1;
+
+function stampTdsNote(payload, noteType) {
+  if (noteType?.noteSide !== 'tds') return payload;
+  const base = roundMoney(payload.grossAmount);
+  const tds = roundTdsRupee(base * TDS_194Q_RATE / 100);
+  const account = postingSaleOrPurchaseAccount(noteType.series);
+  return {
+    ...payload,
+    grossAmount: base,
+    discountPercent: TDS_194Q_RATE,
+    discountAmount: 0,
+    otherLess: 0,
+    addAmount: 0,
+    returnGoods: 0,
+    taxableAmount: base,
+    gstRate: 0,
+    cgstRate: 0,
+    cgstAmount: 0,
+    sgstRate: 0,
+    sgstAmount: 0,
+    igstRate: 0,
+    igstAmount: 0,
+    totalTaxAmount: 0,
+    tcsRate: 0,
+    tcsAmount: 0,
+    netAmount: tds,
+    netAmountAfterTds: tds,
+    saleAccount: account || payload.saleAccount,
+    purchaseType: noteType.series,
+    gstType: null
+  };
+}
+
 router.get('/types', authenticateToken, requireActiveSubscription, async (req, res) => {
   res.json({ types: CREDIT_DEBIT_NOTE_TYPES });
 });
@@ -282,7 +316,7 @@ async function resolveAdjustBillLink(userId, noteSide, body) {
     }
   }
 
-  if (noteSide === 'purchase') {
+  if (noteSide === 'purchase' || noteSide === 'tds') {
     const purchaseBill = await prisma.purchaseBill.findFirst({
       where: {
         userId,
@@ -324,11 +358,11 @@ router.post('/', authenticateToken, requireActiveSubscription, [
       resolveAdjustBillLink(userId, noteType.noteSide, req.body)
     ]);
 
-    const payload = normalizePayload({
+    const payload = stampTdsNote(normalizePayload({
       ...req.body,
       companyName: req.body.companyName || companyName,
       saleAccount: req.body.saleAccount || postingSaleOrPurchaseAccount(noteType.series)
-    }, businessState);
+    }, businessState), noteType);
 
     const note = await prisma.$transaction(async (tx) => {
       const voucherNumber = await allocateNextVoucherNumber(tx, userId, noteType.noteKind, noteType.noteSide);
@@ -405,11 +439,11 @@ router.put('/:id', authenticateToken, requireActiveSubscription, [
       resolveAdjustBillLink(req.user.userId, noteType.noteSide, req.body)
     ]);
 
-    const payload = normalizePayload({
+    const payload = stampTdsNote(normalizePayload({
       ...req.body,
       companyName: req.body.companyName || existing.companyName || companyName,
       saleAccount: req.body.saleAccount || existing.saleAccount || postingSaleOrPurchaseAccount(noteType.series)
-    }, businessState);
+    }, businessState), noteType);
 
     const note = await prisma.creditDebitNote.update({
       where: { id: existing.id },

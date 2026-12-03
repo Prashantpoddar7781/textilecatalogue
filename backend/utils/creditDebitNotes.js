@@ -1,5 +1,19 @@
 import { getAdjustDirection, parseNoteType, printedNoteVoucher } from '../constants/creditDebitNoteTypes.js';
+import { postingSaleOrPurchaseAccount } from '../constants/erpTransactionPostingRules.js';
 import { applyBillRoundOff, daysSince, forEachUniqueBillAllocation, loadAllocationEntries, matchesPartyName, matchesSupplierName, roundMoney } from './orderBilling.js';
+
+export function noteLedgerAccount(note) {
+  const typed = (note?.purchaseType ? parseNoteType(note.purchaseType) : null)
+    || parseNoteType(`${note?.noteKind} note (${note?.noteSide})`);
+  const account = postingSaleOrPurchaseAccount(typed?.series);
+  if (account) return account;
+  return note?.noteSide === 'sales' ? 'DISCOUNT A/C SALES' : 'DISCOUNT A/C PURCHASE';
+}
+
+export function noteLedgerVoucher(note) {
+  if (note?.noteSide === 'tds' && note.noteNumber) return String(note.noteNumber);
+  return String(printedNoteVoucher(note?.voucherNumber) || note?.noteNumber || '-');
+}
 
 export async function getPaidAmountsByCreditDebitNoteId(prismaClient, userId, options = {}) {
   const entries = await loadAllocationEntries(prismaClient, userId, {
@@ -26,7 +40,8 @@ export function mapCreditDebitNoteToPendingItem(note, paidByNoteId) {
   const billAmount = rounded.billAmount;
   const paidAmount = rounded.paidAmount;
   const pendingAmount = rounded.pendingAmount;
-  const noteType = parseNoteType(`${note.noteKind} note (${note.noteSide})`);
+  const noteType = (note.purchaseType ? parseNoteType(note.purchaseType) : null)
+    || parseNoteType(`${note.noteKind} note (${note.noteSide})`);
   const adjustDirection = getAdjustDirection(note.noteKind, note.noteSide);
   const typeLabel = noteType?.value
     || `${note.noteKind === 'credit' ? 'Credit' : 'Debit'} Note (${note.noteSide === 'sales' ? 'Sales' : 'Purchase'})`;
@@ -89,7 +104,7 @@ export function matchesNoteParty(note, partyName, partyType, alias = null) {
   if (!partyName) return false;
 
   if (partyType === 'supplier') {
-    if (note.partyType !== 'supplier' || note.noteSide !== 'purchase') return false;
+    if (note.partyType !== 'supplier' || (note.noteSide !== 'purchase' && note.noteSide !== 'tds')) return false;
     if (alias?.supplierIds?.has(note.supplierId)) return true;
     return matchesSupplierName(note.partyName, partyName);
   }

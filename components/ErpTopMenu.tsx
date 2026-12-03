@@ -221,6 +221,14 @@ export const ErpTopMenu: React.FC<Props> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => { window.location.href = '/erp/notes/tds'; }}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-gray-800 hover:bg-indigo-50 hover:text-indigo-700"
+                >
+                  <FileBarChart className="h-4 w-4" />
+                  Debit / Credit Note (TDS)
+                </button>
+                <button
+                  type="button"
                   onClick={() => { window.location.href = '/erp/journal'; }}
                   className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-gray-800 hover:bg-indigo-50 hover:text-indigo-700"
                 >
@@ -403,6 +411,14 @@ export const ErpTopMenu: React.FC<Props> = ({
                 >
                   <FileBarChart className="h-4 w-4" />
                   Days Wise Outstanding
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { window.location.href = '/erp/reports/purchase-goods-194q'; }}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-gray-800 hover:bg-indigo-50 hover:text-indigo-700"
+                >
+                  <FileBarChart className="h-4 w-4" />
+                  Purchase Goods Summary (194Q)
                 </button>
               </div>
             )}

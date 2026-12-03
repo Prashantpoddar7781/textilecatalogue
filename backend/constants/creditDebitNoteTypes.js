@@ -5,6 +5,13 @@ export const CREDIT_DEBIT_NOTE_TYPES = [
   { value: 'DEBIT NOTE (ON PURCHASES)', series: 'DEBIT NOTE (ON PURCHASES)', seriesCode: 'S92', label: 'DEBIT NOTE (ON PURCHASES)', noteKind: 'debit', noteSide: 'purchase', partyType: 'supplier' }
 ];
 
+export const TDS_NOTE_TYPES = [
+  { value: 'DEBIT NOTE (TDS)', series: 'DEBIT NOTE (TDS)', seriesCode: 'S66', label: 'DEBIT NOTE (TDS)', noteKind: 'debit', noteSide: 'tds', partyType: 'supplier' },
+  { value: 'CREDIT NOTE (TDS)', series: 'CREDIT NOTE (TDS)', seriesCode: 'P66', label: 'CREDIT NOTE (TDS)', noteKind: 'credit', noteSide: 'tds', partyType: 'supplier' }
+];
+
+const ALL_NOTE_TYPES = [...CREDIT_DEBIT_NOTE_TYPES, ...TDS_NOTE_TYPES];
+
 const SLUG_ALIASES = {
   credit_note_sales: 'CREDIT NOTE (ON SALES)',
   'credit-note-sales': 'CREDIT NOTE (ON SALES)',
@@ -13,18 +20,25 @@ const SLUG_ALIASES = {
   debit_note_sales: 'DEBIT NOTE (ON SALES)',
   'debit-note-sales': 'DEBIT NOTE (ON SALES)',
   debit_note_purchase: 'DEBIT NOTE (ON PURCHASES)',
-  'debit-note-purchase': 'DEBIT NOTE (ON PURCHASES)'
+  'debit-note-purchase': 'DEBIT NOTE (ON PURCHASES)',
+  debit_note_tds: 'DEBIT NOTE (TDS)',
+  'debit-note-tds': 'DEBIT NOTE (TDS)',
+  credit_note_tds: 'CREDIT NOTE (TDS)',
+  'credit-note-tds': 'CREDIT NOTE (TDS)'
 };
 
 export function parseNoteType(value) {
   const text = String(value || '').trim();
   if (!text) return CREDIT_DEBIT_NOTE_TYPES[0];
   const aliased = SLUG_ALIASES[text] || SLUG_ALIASES[text.replace(/-/g, '_')] || text;
-  const exact = CREDIT_DEBIT_NOTE_TYPES.find(
+  const exact = ALL_NOTE_TYPES.find(
     type => type.value === aliased || type.series === aliased || type.seriesCode === String(aliased).toUpperCase()
   );
   if (exact) return exact;
   const lower = text.toLowerCase();
+  if (lower.includes('tds')) {
+    return TDS_NOTE_TYPES.find(type => type.noteKind === (lower.includes('credit') ? 'credit' : 'debit')) || null;
+  }
   if (lower.includes('credit') && lower.includes('sales')) return CREDIT_DEBIT_NOTE_TYPES[0];
   if (lower.includes('credit') && lower.includes('purchase')) return CREDIT_DEBIT_NOTE_TYPES[1];
   if (lower.includes('debit') && lower.includes('sales')) return CREDIT_DEBIT_NOTE_TYPES[2];
@@ -46,6 +60,7 @@ export function formatNoteNumber(series, voucherNumber) {
   const type = parseNoteType(series);
   if (type?.seriesCode === 'P91') return `${voucher}/C`;
   if (type?.seriesCode === 'S91') return `${voucher}/D`;
+  if (type?.seriesCode === 'S66') return `${voucher}/TDS`;
   return voucher;
 }
 
@@ -53,7 +68,7 @@ export function formatNoteNumber(series, voucherNumber) {
 export function getAdjustDirection(noteKind, noteSide) {
   const kind = String(noteKind || '').toLowerCase();
   const side = String(noteSide || '').toLowerCase();
-  if (side === 'purchase') {
+  if (side === 'purchase' || side === 'tds') {
     return kind === 'debit' ? 'deduct' : 'add';
   }
   return kind === 'credit' ? 'deduct' : 'add';

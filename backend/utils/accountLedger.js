@@ -20,7 +20,7 @@ import {
 import { isPurchaseReturn } from './erpLineItems.js';
 import { isExpensePurchaseType } from '../constants/erpTransactionTypes.js';
 import { postingDiscountAccount, postingSaleOrPurchaseAccount, postingTdsAccount, resolveDiscountJournal, formatSeriesBillNumber, getPostingRule, ERP_POSTING_RULES } from '../constants/erpTransactionPostingRules.js';
-import { parseNoteType, printedNoteVoucher } from '../constants/creditDebitNoteTypes.js';
+import { printedNoteVoucher } from '../constants/creditDebitNoteTypes.js';
 import {
   formatAdjustedOnRemark,
   formatBillNosRemark,
@@ -30,7 +30,7 @@ import {
   unadjAmountCreated,
   unadjCopiesJournal
 } from '../constants/bankCashSeries.js';
-import { matchesNoteParty } from './creditDebitNotes.js';
+import { matchesNoteParty, noteLedgerAccount, noteLedgerVoucher } from './creditDebitNotes.js';
 import { JOURNAL_TRANSACTION_TYPE } from './journalVouchers.js';
 import { empireVoucherLabel } from './seriesVoucherNumbers.js';
 import {
@@ -1604,7 +1604,7 @@ export async function buildCompanySelfLedger(prisma, userId, { fromDate, toDate 
       orderBy: [{ noteDate: 'asc' }, { createdAt: 'asc' }]
     }),
     prisma.creditDebitNote.findMany({
-      where: { userId, noteSide: 'purchase', status: { not: 'cancelled' } },
+      where: { userId, noteSide: { in: ['purchase', 'tds'] }, status: { not: 'cancelled' } },
       orderBy: [{ noteDate: 'asc' }, { createdAt: 'asc' }]
     }),
     prisma.greyPurchase.findMany({
@@ -1717,9 +1717,10 @@ export async function buildCompanySelfLedger(prisma, userId, { fromDate, toDate 
       sourceType: 'credit_debit_note',
       sourceId: note.id,
       date: note.noteDate,
-      voucherNumber: String(printedNoteVoucher(note.voucherNumber) || note.noteNumber || '-'),
+      voucherNumber: noteLedgerVoucher(note),
       billNumber: note.noteNumber || String(note.voucherNumber || '-'),
-      account: postingSaleOrPurchaseAccount(parseNoteType(`${note.noteKind} note (${note.noteSide})`)?.series) || 'DISCOUNT A/C SALES',
+      account: noteLedgerAccount(note),
+      remarks: note.remarks || undefined,
       particulars: `${note.noteKind === 'credit' ? 'Credit' : 'Debit'} note #${note.noteNumber || note.voucherNumber}`,
       debitAmount: isCredit ? 0 : amount,
       creditAmount: isCredit ? amount : 0
@@ -1735,9 +1736,10 @@ export async function buildCompanySelfLedger(prisma, userId, { fromDate, toDate 
       sourceType: 'credit_debit_note',
       sourceId: note.id,
       date: note.noteDate,
-      voucherNumber: String(printedNoteVoucher(note.voucherNumber) || note.noteNumber || '-'),
+      voucherNumber: noteLedgerVoucher(note),
       billNumber: note.noteNumber || String(note.voucherNumber || '-'),
-      account: postingSaleOrPurchaseAccount(parseNoteType(`${note.noteKind} note (${note.noteSide})`)?.series) || 'DISCOUNT A/C PURCHASE',
+      account: noteLedgerAccount(note),
+      remarks: note.remarks || undefined,
       particulars: `${note.noteKind === 'credit' ? 'Credit' : 'Debit'} note #${note.noteNumber || note.voucherNumber}`,
       debitAmount: isCredit ? 0 : amount,
       creditAmount: isCredit ? amount : 0
@@ -2102,9 +2104,10 @@ export async function buildCustomerLedger(prisma, userId, partyName, options = {
       sourceType: 'credit_debit_note',
       sourceId: note.id,
       date: note.noteDate,
-      voucherNumber: String(printedNoteVoucher(note.voucherNumber) || note.noteNumber || '-'),
+      voucherNumber: noteLedgerVoucher(note),
       billNumber: note.noteNumber || String(note.voucherNumber || '-'),
-      account: postingSaleOrPurchaseAccount(parseNoteType(`${note.noteKind} note (${note.noteSide})`)?.series) || 'DISCOUNT A/C SALES',
+      account: noteLedgerAccount(note),
+      remarks: note.remarks || undefined,
       particulars: `${note.noteKind === 'credit' ? 'Credit' : 'Debit'} note #${note.noteNumber || note.voucherNumber}${note.adjustBillNumber ? ` · Bill ${note.adjustBillNumber}` : ''}`,
       debitAmount: isCredit ? 0 : amount,
       creditAmount: isCredit ? amount : 0
@@ -2182,7 +2185,7 @@ export async function buildSupplierLedger(prisma, userId, supplierId, options = 
     prisma.creditDebitNote.findMany({
       where: {
         userId,
-        noteSide: 'purchase',
+        noteSide: { in: ['purchase', 'tds'] },
         status: { not: 'cancelled' },
         ...(scope ? { partyName: { equals: scope, mode: 'insensitive' } } : {})
       },
@@ -2484,9 +2487,10 @@ export async function buildSupplierLedger(prisma, userId, supplierId, options = 
       sourceType: 'credit_debit_note',
       sourceId: note.id,
       date: note.noteDate,
-      voucherNumber: String(printedNoteVoucher(note.voucherNumber) || note.noteNumber || '-'),
+      voucherNumber: noteLedgerVoucher(note),
       billNumber: note.noteNumber || String(note.voucherNumber || '-'),
-      account: postingSaleOrPurchaseAccount(parseNoteType(`${note.noteKind} note (${note.noteSide})`)?.series) || 'DISCOUNT A/C PURCHASE',
+      account: noteLedgerAccount(note),
+      remarks: note.remarks || undefined,
       particulars: `${note.noteKind === 'credit' ? 'Credit' : 'Debit'} note #${note.noteNumber || note.voucherNumber}${note.adjustBillNumber ? ` · Bill ${note.adjustBillNumber}` : ''}`,
       debitAmount: isCredit ? 0 : amount,
       creditAmount: isCredit ? amount : 0
@@ -3183,7 +3187,9 @@ export async function getLedgerEntryDetail(prisma, userId, sourceType, sourceId)
     });
     if (!note) return null;
 
-    const noteLabel = `${note.noteKind === 'credit' ? 'Credit' : 'Debit'} Note (${note.noteSide})`;
+    const noteLabel = note.noteSide === 'tds'
+      ? (note.purchaseType || `${note.noteKind === 'credit' ? 'Credit' : 'Debit'} Note (TDS)`)
+      : `${note.noteKind === 'credit' ? 'Credit' : 'Debit'} Note (${note.noteSide})`;
 
     return {
       title: `${noteLabel} #${note.noteNumber || note.voucherNumber || '-'}`,
@@ -3191,7 +3197,7 @@ export async function getLedgerEntryDetail(prisma, userId, sourceType, sourceId)
       sourceType,
       sourceId,
       canEdit: true,
-      editPath: `/erp/notes?edit=${note.id}`,
+      editPath: note.noteSide === 'tds' ? `/erp/notes/tds?edit=${note.id}` : `/erp/notes?edit=${note.id}`,
       fields: buildDetailFields([
         { label: 'Date', value: toIsoDate(note.noteDate) },
         { label: 'Voucher', value: printedNoteVoucher(note.voucherNumber) ? String(printedNoteVoucher(note.voucherNumber)) : '' },
