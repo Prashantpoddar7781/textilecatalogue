@@ -420,6 +420,7 @@ function printedBillLabel(value) {
 /** Work challans are not paid. Work rec bills (lace, suit, and the plain bill) are. */
 export function isWorkReceiptBill(transactionType) {
   const type = String(transactionType || '').toUpperCase();
+  if (type === 'JOB WORK') return true;
   return type.includes('WORK REC') && type.includes('BILL');
 }
 

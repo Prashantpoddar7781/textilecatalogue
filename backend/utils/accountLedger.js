@@ -364,6 +364,9 @@ export async function getSupplierLedgerParties(prisma, userId) {
         millName: true,
         processType: true,
         entryType: true,
+        voucherNo: true,
+        receiptDate: true,
+        createdAt: true,
         netAfterTds: true,
         invoiceValue: true,
         tdsAmount: true,
@@ -379,6 +382,9 @@ export async function getSupplierLedgerParties(prisma, userId) {
       select: {
         partyName: true,
         transactionType: true,
+        voucherNo: true,
+        receiptDate: true,
+        createdAt: true,
         invoiceValue: true,
         taxableAmount: true,
         grossAmount: true,
@@ -391,6 +397,7 @@ export async function getSupplierLedgerParties(prisma, userId) {
     })
   ]);
 
+  const jobBillCover = jobBillCoverSet(workReceipts);
   return suppliers.map(supplier => {
     let runningBalance = supplier.purchaseBills.reduce((sum, bill) => sum + postedPurchaseAmount(bill), 0);
     let entryCount = supplier._count.purchaseBills;
@@ -417,6 +424,7 @@ export async function getSupplierLedgerParties(prisma, userId) {
     for (const receipt of millReceipts) {
       if (!matchesSupplierName(supplier.name, receipt.millName)) continue;
       if (String(receipt.processType || '').toUpperCase() === 'RETURN') continue;
+      if (millDuplicatesJobBill(receipt, jobBillCover)) continue;
       const tdsPercent = Number(receipt.tdsPercent) || 0;
       let tdsAmount = roundTdsRupee(receipt.tdsAmount || 0);
       if (tdsAmount <= 0 && tdsPercent > 0) {
@@ -428,11 +436,9 @@ export async function getSupplierLedgerParties(prisma, userId) {
         || (Number(receipt.netAfterTds || 0) + tdsAmount)
         || 0
       );
-      // Net payable = invoice credit − TDS debit (discount JV nets to zero)
+      // The bill discount is already inside the invoice. TDS is the only other line.
       runningBalance = roundMoney(runningBalance + invoiceValue - tdsAmount);
-      entryCount += 1
-        + (tdsAmount > 0 ? 1 : 0)
-        + (resolveDiscountJournal(receipt.entryType, receipt.discountAmount) ? 1 : 0);
+      entryCount += 1 + (tdsAmount > 0 ? 1 : 0);
     }
 
     for (const receipt of workReceipts) {
@@ -443,9 +449,7 @@ export async function getSupplierLedgerParties(prisma, userId) {
       const invoiceValue = postedBillRupee(receipt.invoiceValue || receipt.taxableAmount || 0);
       if (invoiceValue <= 0 && tdsAmount <= 0) continue;
       runningBalance = roundMoney(runningBalance + invoiceValue - tdsAmount);
-      entryCount += 1
-        + (tdsAmount > 0 ? 1 : 0)
-        + (resolveDiscountJournal(receipt.transactionType, receipt.discountAmount) ? 1 : 0);
+      entryCount += 1 + (tdsAmount > 0 ? 1 : 0);
     }
 
     return {
@@ -679,6 +683,75 @@ function toDayEnd(value) {
   if (Number.isNaN(d.getTime())) return null;
   d.setHours(23, 59, 59, 999);
   return d;
+}
+
+/** Party name used to match a mill receipt with the job bill of the same voucher. */
+function partyKey(name) {
+  return String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+/**
+ * Empire keeps the mill process (MILLREC) and the job bill (JOB WORK) under one
+ * voucher. The bill is what the ledger posts. A mill receipt with the same
+ * party, voucher and day is that process row and must not be posted again.
+ */
+function jobBillCoverKey(name, voucherNo, date) {
+  const voucher = Number(voucherNo) || 0;
+  if (!voucher) return '';
+  const day = calendarDay(date);
+  if (!day) return '';
+  return `${partyKey(name)}|${voucher}|${day}`;
+}
+
+function jobBillCoverSet(workReceipts) {
+  const keys = new Set();
+  for (const receipt of workReceipts || []) {
+    const key = jobBillCoverKey(receipt.partyName, receipt.voucherNo, receipt.receiptDate || receipt.createdAt);
+    if (key) keys.add(key);
+  }
+  return keys;
+}
+
+function millDuplicatesJobBill(receipt, cover) {
+  const key = jobBillCoverKey(receipt.millName, receipt.voucherNo, receipt.receiptDate || receipt.createdAt);
+  return Boolean(key && cover && cover.has(key));
+}
+
+/** Sale/Pur account on a work bill. JOB WORK is JOB CHARGES A/C; a lace bill stays embroidery. */
+function workChargeAccount(transactionType) {
+  return nominalHead(transactionType, 'EMB JOB CHARGES') || 'EMB JOB CHARGES';
+}
+
+/**
+ * TDS already deducted on a mill or job bill. An imported TDS journal of the
+ * same party, day and rupees is that deduction and is not posted again.
+ */
+function billTdsBag() {
+  const left = new Map();
+  const keyOf = (name, date, amount) => {
+    const tds = roundTdsRupee(amount);
+    if (!(tds > 0)) return '';
+    return `${partyKey(name)}|${calendarDay(date)}|${tds}`;
+  };
+  return {
+    add(name, date, amount) {
+      const key = keyOf(name, date, amount);
+      if (!key) return;
+      left.set(key, (left.get(key) || 0) + 1);
+    },
+    take(name, date, amount) {
+      const key = keyOf(name, date, amount);
+      if (!key) return false;
+      const count = left.get(key) || 0;
+      if (count <= 0) return false;
+      left.set(key, count - 1);
+      return true;
+    }
+  };
+}
+
+function isImportedTdsJournal(voucher) {
+  return String(voucher?.transactionType || '').trim().toUpperCase() === 'TDS';
 }
 
 /** Calendar day in India, so an opening dated 1 Apr is the same day as the FY start. */
@@ -1197,12 +1270,20 @@ async function buildPurchaseNominalLedger(prisma, userId, accountName, { fromDat
   }
 
   if (wantsMill) {
-    const millReceipts = await prisma.millReceipt.findMany({
-      where: { userId, status: { not: 'cancelled' } },
-      orderBy: [{ receiptDate: 'asc' }, { createdAt: 'asc' }]
-    });
+    const [millReceipts, coverRows] = await Promise.all([
+      prisma.millReceipt.findMany({
+        where: { userId, status: { not: 'cancelled' } },
+        orderBy: [{ receiptDate: 'asc' }, { createdAt: 'asc' }]
+      }),
+      prisma.workReceipt.findMany({
+        where: { userId, status: { not: 'cancelled' } },
+        select: { partyName: true, voucherNo: true, receiptDate: true, createdAt: true }
+      })
+    ]);
+    const jobBillCover = jobBillCoverSet(coverRows);
     for (const receipt of millReceipts) {
       if (String(receipt.processType || '').toUpperCase() === 'RETURN') continue;
+      if (millDuplicatesJobBill(receipt, jobBillCover)) continue;
       const head = nominalHead(receipt.entryType, 'JOB CHARGES A/C');
       if (!namesMatch(head, name)) continue;
       const date = receipt.receiptDate || receipt.createdAt;
@@ -1217,8 +1298,6 @@ async function buildPurchaseNominalLedger(prisma, userId, accountName, { fromDat
         receipt.invoiceValue || (Number(receipt.netAfterTds || 0) + tdsAmount) || 0
       );
       if (!(invoiceValue > 0)) continue;
-      const disc = resolveDiscountJournal(receipt.entryType, receipt.discountAmount);
-      const mainAmount = disc ? roundMoney(invoiceValue + disc.amount) : invoiceValue;
       const party = receipt.millName || 'Mill';
       const billNo = receipt.billNo || String(receipt.voucherNo || '-');
       const remark = `${party} - ${billNo}`;
@@ -1232,7 +1311,7 @@ async function buildPurchaseNominalLedger(prisma, userId, accountName, { fromDat
         account: party,
         particulars: remark,
         remarks: remark,
-        debitAmount: mainAmount,
+        debitAmount: invoiceValue,
         creditAmount: 0
       }, receipt, true);
     }
@@ -1258,8 +1337,6 @@ async function buildPurchaseNominalLedger(prisma, userId, accountName, { fromDat
         || 0
       );
       if (!(invoiceValue > 0)) continue;
-      const disc = resolveDiscountJournal(receipt.transactionType, receipt.discountAmount);
-      const mainAmount = disc ? roundMoney(invoiceValue + disc.amount) : invoiceValue;
       const party = receipt.partyName || 'Job worker';
       const billNo = receipt.billNo || receipt.challanNo || String(receipt.voucherNo || '-');
       const remark = `${party} - ${billNo}`;
@@ -1273,7 +1350,7 @@ async function buildPurchaseNominalLedger(prisma, userId, accountName, { fromDat
         account: party,
         particulars: remark,
         remarks: remark,
-        debitAmount: mainAmount,
+        debitAmount: invoiceValue,
         creditAmount: 0
       }, receipt, true);
     }
@@ -1671,9 +1748,29 @@ export async function buildCompanySelfLedger(prisma, userId, { fromDate, toDate 
     where: { userId, status: { not: 'cancelled' } },
     orderBy: [{ voucherDate: 'asc' }, { createdAt: 'asc' }]
   });
+  const companyJobCover = jobBillCoverSet(workReceipts);
+  const companyBillTds = billTdsBag();
+  for (const receipt of millReceipts) {
+    if (String(receipt.processType || '').toUpperCase() === 'RETURN') continue;
+    if (millDuplicatesJobBill(receipt, companyJobCover)) continue;
+    const tdsPercent = Number(receipt.tdsPercent) || 0;
+    let tdsAmount = roundTdsRupee(receipt.tdsAmount || 0);
+    if (tdsAmount <= 0 && tdsPercent > 0) {
+      const base = roundMoney(receipt.tdsOnAmt || receipt.taxableAmount || receipt.jobAmount || 0);
+      tdsAmount = roundTdsRupee(base * tdsPercent / 100);
+    }
+    companyBillTds.add(receipt.millName, receipt.receiptDate || receipt.createdAt, tdsAmount);
+  }
+  for (const receipt of workReceipts) {
+    const tdsPercent = Number(receipt.tdsPercent) || 0;
+    const taxable = roundMoney(receipt.taxableAmount || receipt.grossAmount || 0);
+    const tdsAmount = tdsPercent > 0 ? roundTdsRupee(taxable * tdsPercent / 100) : 0;
+    companyBillTds.add(receipt.partyName, receipt.receiptDate || receipt.createdAt, tdsAmount);
+  }
   for (const voucher of journals) {
     const amount = roundMoney(voucher.amount);
     if (amount <= 0 || journalReplacedByBill(voucher)) continue;
+    if (isImportedTdsJournal(voucher) && companyBillTds.take(voucher.partyName, voucher.voucherDate || voucher.createdAt, amount)) continue;
     const billNo = journalBillNo(voucher);
     const partyCredit = String(voucher.partySide || '').toLowerCase() === 'credit';
     const narration = voucher.narration || voucher.remarks || '';
@@ -1743,6 +1840,7 @@ export async function buildCompanySelfLedger(prisma, userId, { fromDate, toDate 
 
   for (const receipt of millReceipts) {
     if (String(receipt.processType || '').toUpperCase() === 'RETURN') continue;
+    if (millDuplicatesJobBill(receipt, companyJobCover)) continue;
     const tdsPercent = Number(receipt.tdsPercent) || 0;
     let tdsAmount = roundTdsRupee(receipt.tdsAmount || 0);
     if (tdsAmount <= 0 && tdsPercent > 0) {
@@ -1800,7 +1898,7 @@ export async function buildCompanySelfLedger(prisma, userId, { fromDate, toDate 
         date: receipt.receiptDate || receipt.createdAt,
         voucherNumber: String(receipt.voucherNo || '-'),
         billNumber: receipt.billNo || receipt.challanNo || String(receipt.voucherNo || '-'),
-        account: 'EMB JOB CHARGES',
+        account: workChargeAccount(receipt.transactionType),
         particulars: receipt.workType || '',
         remarks: receipt.remarks || '',
         debitAmount: 0,
@@ -2254,11 +2352,21 @@ export async function buildSupplierLedger(prisma, userId, supplierId, options = 
     },
     orderBy: [{ receiptDate: 'asc' }, { createdAt: 'asc' }]
   });
+  const supplierJobCover = jobBillCoverSet(await prisma.workReceipt.findMany({
+    where: {
+      userId,
+      status: { not: 'cancelled' },
+      ...(scope ? { partyName: { equals: scope, mode: 'insensitive' } } : {})
+    },
+    select: { partyName: true, voucherNo: true, receiptDate: true, createdAt: true }
+  }));
+  const supplierBillTds = billTdsBag();
 
   for (const receipt of millReceipts) {
     if (!matchesSupplierName(supplier.name, receipt.millName)) continue;
     // RETURN / reprocess: mill sent grey back unfinished — no ledger posting
     if (String(receipt.processType || '').toUpperCase() === 'RETURN') continue;
+    if (millDuplicatesJobBill(receipt, supplierJobCover)) continue;
     const tdsPercent = Number(receipt.tdsPercent) || 0;
     let tdsAmount = roundTdsRupee(receipt.tdsAmount || 0);
     // Repair older rows saved with TDS % but tdsOnAmt/tdsAmount stuck at 0
@@ -2273,11 +2381,8 @@ export async function buildSupplierLedger(prisma, userId, supplierId, options = 
     );
     if (invoiceValue <= 0 && tdsAmount <= 0) continue;
 
-    const disc = resolveDiscountJournal(receipt.entryType, receipt.discountAmount);
-    const creditAmount = disc ? roundMoney(invoiceValue + disc.amount) : invoiceValue;
-
-    // Legacy: full invoice as JOB CHARGES credit (grossed up when discount JV posts)
-    if (creditAmount > 0) {
+    // The 3% (or whatever is on the bill) is already inside the invoice. Empire does not journal it.
+    if (invoiceValue > 0) {
       rawEntries.push({
         id: `mill-receipt-${receipt.id}`,
         sourceType: 'mill_receipt',
@@ -2289,28 +2394,13 @@ export async function buildSupplierLedger(prisma, userId, supplierId, options = 
         particulars: receipt.quality || receipt.lotNo || '',
         remarks: receipt.remarks || '',
         debitAmount: 0,
-        creditAmount
-      });
-    }
-
-    if (disc) {
-      rawEntries.push({
-        id: `mill-receipt-discount-${receipt.id}`,
-        sourceType: 'mill_receipt_discount',
-        sourceId: receipt.id,
-        date: receipt.receiptDate || receipt.createdAt,
-        voucherNumber: String(receipt.voucherNo || '-'),
-        billNumber: receipt.billNo || String(receipt.voucherNo || '-'),
-        account: disc.account,
-        particulars: 'Discount',
-        remarks: '',
-        debitAmount: disc.amount,
-        creditAmount: 0
+        creditAmount: invoiceValue
       });
     }
 
     // Legacy image-031: TDS PAYABLE A/C as debit reducing mill payable
     if (tdsAmount > 0) {
+      supplierBillTds.add(receipt.millName, receipt.receiptDate || receipt.createdAt, tdsAmount);
       rawEntries.push({
         id: `mill-receipt-tds-${receipt.id}`,
         sourceType: 'mill_receipt_tds',
@@ -2350,10 +2440,7 @@ export async function buildSupplierLedger(prisma, userId, supplierId, options = 
     );
     if (invoiceValue <= 0 && tdsAmount <= 0) continue;
 
-    const disc = resolveDiscountJournal(receipt.transactionType, receipt.discountAmount);
-    const creditAmount = disc ? roundMoney(invoiceValue + disc.amount) : invoiceValue;
-
-    if (creditAmount > 0) {
+    if (invoiceValue > 0) {
       rawEntries.push({
         id: `work-receipt-${receipt.id}`,
         sourceType: 'work_receipt',
@@ -2361,31 +2448,16 @@ export async function buildSupplierLedger(prisma, userId, supplierId, options = 
         date: receipt.receiptDate || receipt.createdAt,
         voucherNumber: String(receipt.voucherNo || '-'),
         billNumber: receipt.billNo || receipt.challanNo || String(receipt.voucherNo || '-'),
-        account: 'EMB JOB CHARGES',
+        account: workChargeAccount(receipt.transactionType),
         particulars: receipt.workType || '',
         remarks: receipt.remarks || '',
         debitAmount: 0,
-        creditAmount
-      });
-    }
-
-    if (disc) {
-      rawEntries.push({
-        id: `work-receipt-discount-${receipt.id}`,
-        sourceType: 'work_receipt_discount',
-        sourceId: receipt.id,
-        date: receipt.receiptDate || receipt.createdAt,
-        voucherNumber: String(receipt.voucherNo || '-'),
-        billNumber: receipt.billNo || receipt.challanNo || String(receipt.voucherNo || '-'),
-        account: disc.account,
-        particulars: 'Discount',
-        remarks: '',
-        debitAmount: disc.amount,
-        creditAmount: 0
+        creditAmount: invoiceValue
       });
     }
 
     if (tdsAmount > 0) {
+      supplierBillTds.add(receipt.partyName, receipt.receiptDate || receipt.createdAt, tdsAmount);
       rawEntries.push({
         id: `work-receipt-tds-${receipt.id}`,
         sourceType: 'work_receipt_tds',
@@ -2434,7 +2506,14 @@ export async function buildSupplierLedger(prisma, userId, supplierId, options = 
     },
     orderBy: [{ voucherDate: 'asc' }, { createdAt: 'asc' }]
   });
-  pushJournalLedgerRows(rawEntries, supplierJournals, { partyName: supplier.name, paidByBill });
+  pushJournalLedgerRows(
+    rawEntries,
+    supplierJournals.filter(voucher => !(
+      isImportedTdsJournal(voucher)
+      && supplierBillTds.take(voucher.partyName, voucher.voucherDate || voucher.createdAt, voucher.amount)
+    )),
+    { partyName: supplier.name, paidByBill }
+  );
 
   const settlementByUnadjId = unadjSettlementInfo(bankEntries);
   for (const entry of bankEntries) {
