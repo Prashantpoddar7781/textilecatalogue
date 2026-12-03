@@ -881,8 +881,8 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
     }, 0);
   };
 
-  const pickBillByNumber = (billNumber: string) => {
-    const bill = pendingBills.find(row => String(row.billNumber) === String(billNumber))
+  const pickBillByNumber = (billNumber: string, billId?: string) => {
+    const bill = (billId ? quickBillMatches.find(row => row.billId === billId) : undefined)
       || quickBillMatches.find(row => String(row.billNumber) === String(billNumber));
     if (!bill) return;
     const picked = pickBill(bill.billId, { toggle: false });
@@ -1797,7 +1797,7 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                             if (!chosen) return false;
                             const match = (billHighlight >= 0 ? quickBillMatches[billHighlight] : null) || (typed ? quickBillMatches[0] : null);
                             if (!match) return false;
-                            pickBillByNumber(match.billNumber);
+                            pickBillByNumber(match.billNumber, match.billId);
                             return true;
                           }}
                         />
@@ -1832,7 +1832,7 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                                           className={`flex w-full items-center px-2 py-1.5 text-left ${isDeductRow(bill) ? 'text-violet-800' : 'text-gray-800'}`}
                                           onMouseDown={ev => {
                                             ev.preventDefault();
-                                            pickBillByNumber(bill.billNumber);
+                                            pickBillByNumber(bill.billNumber, bill.billId);
                                           }}
                                         >
                                           <span className="w-16 font-black">{bill.billNumber}</span>
