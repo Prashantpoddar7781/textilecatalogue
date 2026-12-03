@@ -26,6 +26,7 @@ import {
   NumInput,
   PhotoPicker,
   SaveBar,
+  FocusBanner,
   UnitPickSheet,
   inputClass,
   numText,
@@ -55,7 +56,15 @@ export const PackingStep: React.FC<{ meta: StockFlowMeta | null; reloadMeta: () 
   const editId = params.get('edit');
   const isNew = params.get('new') === '1';
   if (editId || isNew) {
-    return <PackingForm key={editId || 'new'} editId={editId} meta={meta} onDone={() => { reloadMeta(); go({}); }} />;
+    return (
+      <PackingForm
+        key={editId || 'new'}
+        editId={editId}
+        focusKey={params.get('design')}
+        meta={meta}
+        onDone={() => { reloadMeta(); go({}); }}
+      />
+    );
   }
   return <PackingList onOpen={id => go({ edit: id })} onNew={() => go({ new: '1' })} />;
 };
@@ -95,7 +104,13 @@ const PackingList: React.FC<{ onOpen: (id: string) => void; onNew: () => void }>
   );
 };
 
-const PackingForm: React.FC<{ editId: string | null; meta: StockFlowMeta | null; onDone: () => void }> = ({ editId, meta, onDone }) => {
+const PackingForm: React.FC<{
+  editId: string | null;
+  focusKey: string | null;
+  meta: StockFlowMeta | null;
+  onDone: () => void;
+}> = ({ editId, focusKey, meta, onDone }) => {
+  const [showAll, setShowAll] = useState(false);
   const [saved, setSaved] = useState<FlowPacking | null>(null);
   const [packingDate, setPackingDate] = useState(todayIso());
   const [remark, setRemark] = useState('');
@@ -147,17 +162,21 @@ const PackingForm: React.FC<{ editId: string | null; meta: StockFlowMeta | null;
     patchLine(key, line => ({ ...line, packings: line.packings.map(row => (row.id === id ? { ...row, ...patch } : row)) }));
 
   const computed = useMemo(() => {
-    const rows = lines.map(line => {
+    const all = lines.map(line => {
       const cost = packingRows(line.unit, line.packings.map(row => ({ type: row.type.trim().toUpperCase(), cost: toNum(row.cost) })));
       return { line, cost };
     });
+    const focused = !showAll && focusKey ? all.find(row => row.line.unit.key === focusKey) : undefined;
+    const rows = focused ? [focused] : all;
     return {
+      focused,
+      others: all.length - 1,
       rows,
       totalPcs: rows.reduce((acc, row) => acc + row.line.unit.pcs, 0),
       packingCost: round2(rows.reduce((acc, row) => acc + row.cost.packingPerPc * row.line.unit.pcs, 0)),
       stockValue: round2(rows.reduce((acc, row) => acc + row.cost.total * row.line.unit.pcs, 0))
     };
-  }, [lines]);
+  }, [lines, focusKey, showAll]);
 
   const sameForAll = (source: LineDraft) => {
     setLines(prev => prev.map(line => ({ ...line, packings: source.packings.map(row => ({ ...row, id: newFlowId() })) })));
@@ -241,9 +260,12 @@ const PackingForm: React.FC<{ editId: string | null; meta: StockFlowMeta | null;
   return (
     <>
       <Notice error={error} />
+      {computed.focused && (
+        <FocusBanner designName={computed.focused.line.unit.designName} others={computed.others} onShowAll={() => setShowAll(true)} />
+      )}
       <Card
         title={saved ? `Packing ${saved.packingNo}` : `Packing ${meta?.nextPackingNo || ''}`}
-        right={<button type="button" onClick={openPicker} className="text-xs font-black text-teal-700 underline">+ Import designs</button>}
+        right={!computed.focused && <button type="button" onClick={openPicker} className="text-xs font-black text-teal-700 underline">+ Import designs</button>}
       >
         <Field label="Packing date">
           <input type="date" className={inputClass} value={packingDate} onChange={event => setPackingDate(event.target.value)} />
@@ -332,7 +354,7 @@ const PackingForm: React.FC<{ editId: string | null; meta: StockFlowMeta | null;
               >
                 <Plus className="h-3.5 w-3.5" /> Add packing type
               </button>
-              {lines.length > 1 && (
+              {lines.length > 1 && !computed.focused && (
                 <button type="button" onClick={() => sameForAll(line)} className="text-xs font-black text-slate-600 underline">
                   Same packing on all designs
                 </button>

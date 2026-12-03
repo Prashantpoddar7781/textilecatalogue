@@ -25,6 +25,7 @@ import {
   NumInput,
   PhotoPicker,
   PickerSheet,
+  FocusBanner,
   SaveBar,
   inputClass,
   numText,
@@ -49,6 +50,7 @@ export const PhotoReceiptStep: React.FC<{ meta: StockFlowMeta | null; reloadMeta
         key={editId || `new-${params.get('lot') || ''}`}
         editId={editId}
         lotId={params.get('lot')}
+        focusKey={params.get('design')}
         meta={meta}
         onDone={() => { reloadMeta(); go({}); }}
       />
@@ -97,9 +99,11 @@ const PhotoReceiptList: React.FC<{ onOpen: (id: string) => void; onNew: () => vo
 const PhotoReceiptForm: React.FC<{
   editId: string | null;
   lotId: string | null;
+  focusKey: string | null;
   meta: StockFlowMeta | null;
   onDone: () => void;
-}> = ({ editId, lotId, meta, onDone }) => {
+}> = ({ editId, lotId, focusKey, meta, onDone }) => {
+  const [showAll, setShowAll] = useState(false);
   const [saved, setSaved] = useState<FlowPhotoReceipt | null>(null);
   const [source, setSource] = useState<PhotoSource | null>(null);
   const [receiptDate, setReceiptDate] = useState(todayIso());
@@ -166,20 +170,24 @@ const PhotoReceiptForm: React.FC<{
 
   const computed = useMemo(() => {
     if (!source) return null;
-    const lines = source.lines.map(line => {
+    const all = source.lines.map(line => {
       const draft = drafts[line.sendLineId] || { on: false, photoCost: '', photos: [] };
       const cost = photoRows(line.unit, toNum(draft.photoCost));
       return { line, draft, cost };
     });
+    const focused = !showAll && focusKey ? all.find(row => row.line.unit.key === focusKey) : undefined;
+    const lines = focused ? [focused] : all;
     const on = lines.filter(row => row.draft.on);
     return {
+      focused,
+      others: all.length - 1,
       lines,
       onCount: on.length,
       onPcs: on.reduce((acc, row) => acc + row.line.unit.pcs, 0),
       totalCost: round2(on.reduce((acc, row) => acc + toNum(row.draft.photoCost), 0)),
       stockValue: round2(on.reduce((acc, row) => acc + row.cost.total * row.line.unit.pcs, 0))
     };
-  }, [source, drafts]);
+  }, [source, drafts, focusKey, showAll]);
 
   const split = () => {
     if (!computed || !computed.onPcs) return;
@@ -280,6 +288,9 @@ const PhotoReceiptForm: React.FC<{
   return (
     <>
       <Notice error={error} />
+      {computed.focused && (
+        <FocusBanner designName={computed.focused.line.unit.designName} others={computed.others} onShowAll={() => setShowAll(true)} />
+      )}
       <Card
         title={saved ? `Photo receipt ${saved.photoReceiptNo}` : `Photo receipt ${meta?.nextPhotoReceiptNo || ''}`}
         right={!saved && (
@@ -295,7 +306,7 @@ const PhotoReceiptForm: React.FC<{
         <Field label="Date photos received">
           <input type="date" className={inputClass} value={receiptDate} onChange={event => setReceiptDate(event.target.value)} />
         </Field>
-        <div className="mt-3 rounded-xl bg-slate-50 p-2.5">
+        <div className={`mt-3 rounded-xl bg-slate-50 p-2.5 ${computed.focused ? 'hidden' : ''}`}>
           <span className="mb-1 block text-[11px] font-black uppercase tracking-wide text-slate-500">
             One bill for the whole lot? Split it by pcs
           </span>

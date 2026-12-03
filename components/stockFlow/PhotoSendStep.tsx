@@ -14,6 +14,7 @@ import {
 import {
   Card,
   Field,
+  FocusBanner,
   ListRow,
   NameList,
   Notice,
@@ -39,17 +40,26 @@ const FILTERS: Array<{ key: StatusFilter; label: string }> = [
 /** Opens the entry that holds this design at its current stage. */
 export function openUnit(unit: ReadyUnit) {
   const base = flowBase();
-  if (unit.packingId) window.location.href = `${base}/packing?edit=${unit.packingId}`;
-  else if (unit.photoReceiptId) window.location.href = `${base}/photo-receipt?edit=${unit.photoReceiptId}`;
-  else if (unit.photoSendId) window.location.href = `${base}/photo-send?edit=${unit.photoSendId}`;
-  else window.location.href = `${base}/stitch-receipt?edit=${unit.stitchReceiptId}`;
+  const design = `&design=${encodeURIComponent(unit.key)}`;
+  if (unit.packingId) window.location.href = `${base}/packing?edit=${unit.packingId}${design}`;
+  else if (unit.photoReceiptId) window.location.href = `${base}/photo-receipt?edit=${unit.photoReceiptId}${design}`;
+  else if (unit.photoSendId) window.location.href = `${base}/photo-send?edit=${unit.photoSendId}${design}`;
+  else window.location.href = `${base}/stitch-receipt?edit=${unit.stitchReceiptId}${design}`;
 }
 
 export const PhotoSendStep: React.FC<{ meta: StockFlowMeta | null; reloadMeta: () => void }> = ({ meta, reloadMeta }) => {
   const { params, go } = useFlowQuery();
   const editId = params.get('edit');
   if (editId) {
-    return <PhotoSendForm key={editId} editId={editId} meta={meta} onDone={() => { reloadMeta(); go({ view: 'lots' }); }} />;
+    return (
+      <PhotoSendForm
+        key={editId}
+        editId={editId}
+        focusKey={params.get('design')}
+        meta={meta}
+        onDone={() => { reloadMeta(); go({ view: 'lots' }); }}
+      />
+    );
   }
   if (params.get('view') === 'lots') return <SendLots onOpen={id => go({ edit: id })} onDesigns={() => go({})} />;
   return <ReadyDesigns meta={meta} reloadMeta={reloadMeta} onLots={() => go({ view: 'lots' })} />;
@@ -292,7 +302,13 @@ const SendLots: React.FC<{ onOpen: (id: string) => void; onDesigns: () => void }
   );
 };
 
-const PhotoSendForm: React.FC<{ editId: string; meta: StockFlowMeta | null; onDone: () => void }> = ({ editId, meta, onDone }) => {
+const PhotoSendForm: React.FC<{
+  editId: string;
+  focusKey: string | null;
+  meta: StockFlowMeta | null;
+  onDone: () => void;
+}> = ({ editId, focusKey, meta, onDone }) => {
+  const [showAll, setShowAll] = useState(false);
   const [saved, setSaved] = useState<FlowPhotoSend | null>(null);
   const [sendDate, setSendDate] = useState(todayIso());
   const [photographerName, setPhotographerName] = useState('');
@@ -362,10 +378,13 @@ const PhotoSendForm: React.FC<{ editId: string; meta: StockFlowMeta | null; onDo
   if (loading) return <Loader2 className="mx-auto my-16 h-7 w-7 animate-spin text-teal-700" />;
   if (!saved) return <Notice error={error || 'Lot not found.'} />;
 
-  const totalPcs = units.reduce((acc, row) => acc + row.unit.pcs, 0);
+  const focused = !showAll && focusKey ? units.find(row => row.unit.key === focusKey) : undefined;
+  const shown = focused ? [focused] : units;
+  const totalPcs = shown.reduce((acc, row) => acc + row.unit.pcs, 0);
   return (
     <>
       <Notice error={error} />
+      {focused && <FocusBanner designName={focused.unit.designName} others={units.length - 1} onShowAll={() => setShowAll(true)} />}
       <Card title={`Photo lot ${saved.sendNo}`}>
         <div className="grid grid-cols-2 gap-2">
           <Field label="Date sent">
@@ -381,11 +400,11 @@ const PhotoSendForm: React.FC<{ editId: string; meta: StockFlowMeta | null; onDo
         </Field>
       </Card>
       <Card
-        title={`Designs · ${units.length} · ${flowQty(totalPcs)} pcs`}
-        right={<button type="button" onClick={openAdd} className="text-xs font-black text-teal-700 underline">+ Add designs</button>}
+        title={`Designs · ${shown.length} · ${flowQty(totalPcs)} pcs`}
+        right={!focused && <button type="button" onClick={openAdd} className="text-xs font-black text-teal-700 underline">+ Add designs</button>}
       >
         <div className="space-y-2">
-          {units.map(({ unit, received }) => (
+          {shown.map(({ unit, received }) => (
             <div key={unit.key} className="relative">
               <UnitCard unit={unit} cost={unit.baseCost} onOpen={received ? () => openUnit(unit) : undefined} />
               {!received ? (

@@ -614,6 +614,20 @@ export const READY_TONE: Record<ReadyStatus, 'amber' | 'sky' | 'teal' | 'emerald
   packed: 'emerald'
 };
 
+/** Shown when an entry is opened for one design; the other designs stay in the entry and are saved with it. */
+export const FocusBanner: React.FC<{ designName: string; others: number; onShowAll: () => void }> = ({ designName, others, onShowAll }) => (
+  <div className="flex items-center justify-between gap-2 rounded-2xl bg-sky-50 px-3 py-2.5">
+    <p className="text-xs font-bold text-sky-900">
+      Showing <b>{designName}</b> only
+    </p>
+    {others > 0 && (
+      <button type="button" onClick={onShowAll} className="shrink-0 text-xs font-black text-sky-800 underline">
+        Show all {others + 1} designs of this entry
+      </button>
+    )}
+  </div>
+);
+
 /** Bottom sheet to tick several finished designs. */
 export const UnitPickSheet: React.FC<{
   title: string;

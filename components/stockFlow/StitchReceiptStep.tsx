@@ -20,6 +20,7 @@ import {
   DesignCostTable,
   DesignPhotos,
   Field,
+  FocusBanner,
   ListHeader,
   ListRow,
   Notice,
@@ -48,6 +49,7 @@ export const StitchReceiptStep: React.FC<{ meta: StockFlowMeta | null; reloadMet
       <StitchReceiptForm
         key={editId || 'new'}
         editId={editId}
+        focusKey={params.get('design')}
         meta={meta}
         onDone={() => { reloadMeta(); go({}); }}
       />
@@ -107,9 +109,11 @@ async function exportToCatalogue(receiptId: string, lineId: string, line: Stitch
 
 const StitchReceiptForm: React.FC<{
   editId: string | null;
+  focusKey: string | null;
   meta: StockFlowMeta | null;
   onDone: () => void;
-}> = ({ editId, meta, onDone }) => {
+}> = ({ editId, focusKey, meta, onDone }) => {
+  const [showAll, setShowAll] = useState(false);
   const [saved, setSaved] = useState<FlowStitchReceipt | null>(null);
   const [stitching, setStitching] = useState<FlowStitching | null>(null);
   const [receiptDate, setReceiptDate] = useState(todayIso());
@@ -169,19 +173,25 @@ const StitchReceiptForm: React.FC<{
 
   const computed = useMemo(() => {
     if (!stitching) return null;
-    const lines = stitching.lines
+    const all = stitching.lines
       .filter(line => line.pendingPcs > 0 || drafts[line.id])
       .map(line => {
         const draft = drafts[line.id] || { pcs: '', finalPhotos: [] };
         const now = toNum(draft.pcs);
         return { line, draft, now, over: now > line.pendingPcs + 0.0001, value: Math.round(now * line.finalCost * 100) / 100 };
       });
+    const focusLineId = focusKey ? focusKey.split(':')[1] : '';
+    const focusStitchLineId = saved?.lines.find(row => row.id === focusLineId)?.stitchLineId;
+    const focused = !showAll && focusStitchLineId ? all.find(row => row.line.id === focusStitchLineId) : undefined;
+    const lines = focused ? [focused] : all;
     return {
+      focused,
+      others: all.filter(row => row.now > 0).length - 1,
       lines,
       totalPcs: lines.reduce((acc, row) => acc + row.now, 0),
       totalValue: Math.round(lines.reduce((acc, row) => acc + row.value, 0) * 100) / 100
     };
-  }, [stitching, drafts]);
+  }, [stitching, drafts, saved, focusKey, showAll]);
 
   const save = async () => {
     if (!stitching) return;
@@ -278,6 +288,9 @@ const StitchReceiptForm: React.FC<{
   return (
     <>
       <Notice error={error} />
+      {computed?.focused && (
+        <FocusBanner designName={computed.focused.line.designName} others={computed.others} onShowAll={() => setShowAll(true)} />
+      )}
       <Card
         title={saved ? `Stitching receipt ${saved.stitchReceiptNo}` : `Stitching receipt ${meta?.nextStitchReceiptNo || ''}`}
         right={!editId && !saved && (
