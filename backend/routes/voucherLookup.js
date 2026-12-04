@@ -204,10 +204,10 @@ router.get('/lookup', authenticateToken, requireActiveSubscription, async (req, 
         orderBy: { createdAt: 'desc' }
       });
       if (entry) {
-        found = hit(
-          entry.id,
-          `/erp/notes/${entry.noteKind}-note-${entry.noteSide}?edit=${entry.id}&type=${encodeURIComponent(type?.value || transactionType)}`
-        );
+        const editPath = entry.noteSide === 'tds'
+          ? `/erp/notes/tds?edit=${entry.id}`
+          : `/erp/notes/${entry.noteKind}-note-${entry.noteSide}?edit=${entry.id}&type=${encodeURIComponent(type?.value || transactionType)}`;
+        found = hit(entry.id, editPath);
       }
     } else if (module === 'journal') {
       if (!numeric) return res.status(404).json({ error: 'No journal voucher with that number.' });

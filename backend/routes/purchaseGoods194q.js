@@ -47,11 +47,14 @@ function isGoodsPurchase(transactionType) {
   return itc === 'Input Goods' || itc === 'Capital Goods';
 }
 
+/** Taxable value GST was charged on. A stored taxable that still includes the discount is not that value. */
 function goodsBase(row) {
   const taxable = Number(row.taxableAmount) || 0;
-  if (Math.abs(taxable) > 0.004) return taxable;
   const tax = (Number(row.cgstAmount) || 0) + (Number(row.sgstAmount) || 0) + (Number(row.igstAmount) || 0);
   const gross = Number(row.grandTotal || row.netAmount || row.payableAmount) || 0;
+  if (taxable > 0.004 && gross > 0.004 && Math.abs(taxable + tax - gross) <= 1) return taxable;
+  if (gross > tax && tax > 0.004) return roundMoney(gross - tax);
+  if (Math.abs(taxable) > 0.004) return taxable;
   const net = gross - tax;
   return Math.abs(net) > 0.004 ? net : gross;
 }
@@ -64,7 +67,7 @@ export async function buildPurchaseGoods194q(prismaClient, userId, { month, all 
     throw error;
   }
 
-  const [bills, grey, greyReturns, suppliers] = await Promise.all([
+  const [bills, grey, suppliers] = await Promise.all([
     prismaClient.purchaseBill.findMany({
       where: { userId, status: { not: 'cancelled' } },
       select: {
@@ -95,20 +98,6 @@ export async function buildPurchaseGoods194q(prismaClient, userId, { month, all 
         netAmount: true,
         payableAmount: true,
         supplier: { select: { id: true, name: true, panNumber: true } }
-      }
-    }),
-    prismaClient.greyPurchaseReturn.findMany({
-      where: { userId, status: { not: 'cancelled' } },
-      select: {
-        partyName: true,
-        returnDate: true,
-        createdAt: true,
-        taxableAmount: true,
-        cgstAmount: true,
-        sgstAmount: true,
-        igstAmount: true,
-        netAmount: true,
-        greyPurchase: { select: { supplierId: true, supplier: { select: { id: true, name: true, panNumber: true } } } }
       }
     }),
     prismaClient.supplier.findMany({
@@ -151,15 +140,15 @@ export async function buildPurchaseGoods194q(prismaClient, userId, { month, all 
 
   for (const bill of bills) {
     if (!isGoodsPurchase(bill.transactionType)) continue;
+    if (isPurchaseReturn(bill.transactionType)) continue;
     if (String(bill.transactionType || '').toUpperCase().includes('GREY')) continue;
-    const sign = isPurchaseReturn(bill.transactionType) ? -1 : 1;
     add(
       bill.supplierId,
       bill.supplier?.name,
       bill.supplier?.panNumber,
       indiaDay(bill.billDate || bill.createdAt),
       goodsBase(bill),
-      sign
+      1
     );
   }
 
@@ -172,18 +161,6 @@ export async function buildPurchaseGoods194q(prismaClient, userId, { month, all 
       indiaDay(bill.billDate || bill.createdAt),
       goodsBase(bill),
       1
-    );
-  }
-
-  for (const bill of greyReturns) {
-    const supplier = bill.greyPurchase?.supplier;
-    add(
-      bill.greyPurchase?.supplierId || supplier?.id,
-      supplier?.name || bill.partyName,
-      supplier?.panNumber,
-      indiaDay(bill.returnDate || bill.createdAt),
-      goodsBase(bill),
-      -1
     );
   }
 

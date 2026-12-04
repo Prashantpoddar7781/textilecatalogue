@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { creditDebitNotesApi, purchasesApi } from '../services/api';
 import { formatNoteNumber, TDS_NOTE_TYPES } from '../constants/creditDebitNoteTypes';
+import { useVoucherJump } from '../hooks/useVoucherJump';
 import { postingSaleOrPurchaseAccount } from '../constants/erpTransactionPostingRules';
 import { CreditDebitNote, ErpSession, Supplier } from '../types';
 import { roundTdsRupee } from '../utils/rupeeRound';
@@ -48,12 +49,16 @@ function dateInput(value?: string | null) {
 export const TdsNotePage: React.FC<Props> = ({ onBack, erpSession }) => {
   const editId = new URLSearchParams(window.location.search).get('edit') || '';
   const remembered = rememberedEntryType('tds-note', TDS_NOTE_TYPES.map(type => type.value));
-  const [noteTypeValue, setNoteTypeValue] = useState(remembered || TDS_NOTE_TYPES[0].value);
+  const pathSlug = window.location.pathname.toLowerCase();
+  const [noteTypeValue, setNoteTypeValue] = useState(
+    pathSlug.includes('credit-note-tds') ? TDS_NOTE_TYPES[1].value : (remembered || TDS_NOTE_TYPES[0].value)
+  );
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [notes, setNotes] = useState<CreditDebitNote[]>([]);
   const [partyName, setPartyName] = useState('');
   const [supplierId, setSupplierId] = useState('');
   const [voucherNumber, setVoucherNumber] = useState<number | null>(null);
+  const [voucherText, setVoucherText] = useState('');
   const [noteDate, setNoteDate] = useState(todayIso());
   const [tdsOnAmount, setTdsOnAmount] = useState('');
   const [remarks, setRemarks] = useState('');
@@ -61,15 +66,43 @@ export const TdsNotePage: React.FC<Props> = ({ onBack, erpSession }) => {
   const [paidAmount, setPaidAmount] = useState('');
   const [isPaid, setIsPaid] = useState(false);
   const [editingId, setEditingId] = useState(editId);
+  const [nextBlank, setNextBlank] = useState<number | null>(null);
+  const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const openBlankRef = useRef<(voucher: number, message: string) => void>(() => {});
 
   const noteType = TDS_NOTE_TYPES.find(type => type.value === noteTypeValue) || TDS_NOTE_TYPES[0];
   const tdsAccount = postingSaleOrPurchaseAccount(noteType.series) || '';
   const base = Number(tdsOnAmount) || 0;
   const tdsAmount = roundTdsRupee(base * TDS_RATE / 100);
   const noteNumber = voucherNumber ? formatNoteNumber(noteType.series, voucherNumber) : '';
+
+  const startBlank = (voucher: number, message: string) => {
+    setEditingId('');
+    setVoucherNumber(voucher);
+    setVoucherText(String(voucher));
+    setTdsOnAmount('');
+    setRemarks('');
+    setAdjustBillNumber('');
+    setPaidAmount('');
+    setIsPaid(false);
+    setNotice(message);
+    if (window.location.search) window.history.replaceState(null, '', '/erp/notes/tds');
+  };
+  openBlankRef.current = startBlank;
+
+  const voucherJump = useVoucherJump({
+    module: 'note',
+    transactionType: noteType.value,
+    currentId: editingId || null,
+    shownNumber: voucherNumber,
+    nextBlank,
+    onMissing: (voucher, info) => openBlankRef.current(voucher, info.message),
+    onNotice: message => setNotice(message),
+    onError: message => setError(message)
+  });
 
   const loadNotes = async (typeValue: string) => {
     const { notes: rows } = await creditDebitNotesApi.getAll(typeValue);
@@ -79,6 +112,8 @@ export const TdsNotePage: React.FC<Props> = ({ onBack, erpSession }) => {
   const loadNext = async (typeValue: string) => {
     const next = await creditDebitNotesApi.getNextVoucher(typeValue);
     setVoucherNumber(next.voucherNumber);
+    setVoucherText(String(next.voucherNumber));
+    setNextBlank(next.voucherNumber);
   };
 
   useEffect(() => {
@@ -99,6 +134,7 @@ export const TdsNotePage: React.FC<Props> = ({ onBack, erpSession }) => {
         setPartyName(note.partyName || '');
         setSupplierId(note.supplierId || '');
         setVoucherNumber(note.voucherNumber || null);
+        setVoucherText(note.voucherNumber ? String(note.voucherNumber) : '');
         setNoteDate(dateInput(note.noteDate));
         setTdsOnAmount(note.grossAmount ? String(note.grossAmount) : '');
         setRemarks(note.remarks || '');
@@ -204,6 +240,7 @@ export const TdsNotePage: React.FC<Props> = ({ onBack, erpSession }) => {
           <p className="mb-3 text-xs font-semibold text-slate-500">{erpSession.companyName}</p>
         ) : null}
         {error ? <p className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">{error}</p> : null}
+        {notice ? <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800">{notice}</p> : null}
         {loading ? (
           <div className="flex items-center gap-2 text-sm font-semibold text-slate-500">
             <Loader2 className="h-4 w-4 animate-spin" /> Opening the note
@@ -236,7 +273,15 @@ export const TdsNotePage: React.FC<Props> = ({ onBack, erpSession }) => {
                 </label>
                 <label>
                   <span className={labelText}>Voucher</span>
-                  <input className={lockedClass} readOnly value={voucherNumber ?? ''} />
+                  <input
+                    className={inputClass}
+                    value={voucherText}
+                    onChange={event => {
+                      setVoucherText(event.target.value.replace(/[^\d]/g, ''));
+                      setNotice('');
+                    }}
+                    {...voucherJump.voucherFieldProps}
+                  />
                 </label>
                 <label>
                   <span className={labelText}>Note no.</span>

@@ -1440,7 +1440,7 @@ const App: React.FC = () => {
     );
   }
 
-  if (erpNotesMatch && erpNotesMatch[1].toLowerCase() === 'tds') {
+  if (erpNotesMatch && ['tds', 'debit-note-tds', 'credit-note-tds'].includes(erpNotesMatch[1].toLowerCase())) {
     return (
       <TdsNotePage
         erpSession={erpSession}
