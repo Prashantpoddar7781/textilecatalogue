@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BillDiscountFields } from './BillDiscountFields';
 import { Loader2, Plus, Trash2 } from 'lucide-react';
 import { bankEntriesApi, purchasesApi } from '../services/api';
@@ -38,6 +38,7 @@ import { gstTypeLabel, isInterStateSupply } from '../utils/gstState';
 import { partyDhara, partyGraceDays } from '../utils/partyBillingTerms';
 import { roundRupee } from '../utils/rupeeRound';
 import { useVoucherJump } from '../hooks/useVoucherJump';
+import { copyLines } from '../hooks/useEntryCopyPaste';
 import { rememberEntryType, rememberedEntryType, stashContinueEntry, takeContinueEntry } from '../utils/continueEntry';
 
 interface Props {
@@ -596,27 +597,34 @@ export const ErpExpensesPage: React.FC<Props> = ({ onBack, erpSession }) => {
       }))
   });
 
-  const handleSave = async () => {
+  const heldId = useRef(editId || '');
+
+  const handleSave = async (options?: { stay?: boolean }) => {
     if (!partyName.trim()) {
       setError('Party is required.');
-      return;
+      return false;
     }
     const payload = sharedPayload();
     if (!payload.lineItems.length) {
       setError('Add at least one line.');
-      return;
+      return false;
     }
     setSaving(true);
     setError('');
     setSuccess('');
     try {
-      const result = editId
-        ? await purchasesApi.updateEntry(editId, payload)
+      const id = editId || heldId.current;
+      const result = id
+        ? await purchasesApi.updateEntry(id, payload)
         : await purchasesApi.createEntry(payload);
       const no = formatSeriesBillNumber(transactionType, result.bill.typeBillNumber)
         || result.bill.voucherNumber || result.bill.billNumber || '-';
-      setSuccess(`Expense #${no} ${isEditMode ? 'updated' : 'saved'}. Credited supplier ledger.`);
-      if (!isEditMode) {
+      setSuccess(`Expense #${no} ${id ? 'updated' : 'saved'}. Credited supplier ledger.`);
+      if (options?.stay) {
+        heldId.current = result.bill.id;
+        return true;
+      }
+      if (!id) {
         setLineItems([blankLine(1, defaultGstRate, defaultHsnCode, toNum(dhara))]);
         setSupplierBillNo('');
         setOrderRef('');
@@ -630,11 +638,19 @@ export const ErpExpensesPage: React.FC<Props> = ({ onBack, erpSession }) => {
             setNextBlank(resultBill.typeBillNumber);
           });
       }
+      return true;
     } catch (err: any) {
       setError(err.message || 'Could not save expense entry.');
+      return false;
     } finally {
       setSaving(false);
     }
+  };
+
+  const pasteCopiedEntry = async (snapshot: unknown) => {
+    const body = snapshot as Record<string, any>;
+    const result = await purchasesApi.createEntry({ ...body, lineItems: copyLines(body.lineItems) });
+    window.location.href = `/erp/expenses?edit=${result.bill.id}`;
   };
 
   const deleteDocument = async () => {
@@ -672,7 +688,23 @@ export const ErpExpensesPage: React.FC<Props> = ({ onBack, erpSession }) => {
         {error && <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{error}</div>}
         {success && <div className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-700">{success}</div>}
 
-        <ErpFormShell onSave={() => void handleSave()} saving={saving}>
+        <ErpFormShell
+          onSave={() => void handleSave()}
+          saving={saving}
+          entryCopy={{
+            key: transactionType,
+            label: `${transactionType} ${formatSeriesBillNumber(transactionType, typeBillNumber) || ''}`.trim(),
+            saved: Boolean(editId || heldId.current),
+            canCopy: () => Boolean(partyName.trim() && sharedPayload().lineItems.length),
+            capture: () => {
+              const payload = sharedPayload();
+              return { ...payload, lineItems: copyLines(payload.lineItems) };
+            },
+            save: () => handleSave({ stay: true }),
+            paste: pasteCopiedEntry,
+            onError: message => setError(message)
+          }}
+        >
           <section className="rounded-2xl border border-violet-200 bg-violet-50/40 p-4 shadow-sm">
             <div className="mb-3 flex items-center justify-between gap-3">
               <h1 className="text-lg font-black uppercase tracking-wide text-gray-900">

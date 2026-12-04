@@ -36,6 +36,7 @@ import { partyDhara, partyGraceDays } from '../utils/partyBillingTerms';
 import { roundRupee } from '../utils/rupeeRound';
 import { billedMetres, netMetres } from '../utils/lineMetres';
 import { useVoucherJump } from '../hooks/useVoucherJump';
+import { copyLines } from '../hooks/useEntryCopyPaste';
 import { rememberEntryType, rememberedEntryType, stashContinueEntry, takeContinueEntry } from '../utils/continueEntry';
 import { empireVoucherLabel } from '../utils/empireVoucher';
 import { BillDiscountFields } from './BillDiscountFields';
@@ -403,6 +404,7 @@ export const ErpSalesPage: React.FC<Props> = ({ onBack, erpSession }) => {
   const [itemModalOpen, setItemModalOpen] = useState(false);
   const [showItemConfirm, setShowItemConfirm] = useState(false);
   const [pendingItem, setPendingItem] = useState<{ index: number; name: string; mainScreen: string } | null>(null);
+  const heldId = useRef('');
   const itemPromptLock = useRef(false);
   const declinedItem = useRef('');
   const [itemModalRow, setItemModalRow] = useState<number | null>(null);
@@ -1330,42 +1332,50 @@ export const ErpSalesPage: React.FC<Props> = ({ onBack, erpSession }) => {
       }))
   });
 
-  const handleSave = async () => {
+  const billBody = () => ({
+    ...sharedPayload(),
+    sourceSalesOrderId: isGoodsReturn ? undefined : (sourceSalesOrderId || undefined),
+    sourceSalesOrderIds: isGoodsReturn ? undefined : selectedSources.map(source => source.id),
+    sourceOrderFormId: isGoodsReturn ? undefined : (sourceOrderFormId || undefined),
+    orderNumber: orderNo || undefined
+  });
+
+  const handleSave = async (options?: { stay?: boolean }) => {
     if (!partyName.trim()) {
       setError('Party is required.');
-      return;
+      return false;
     }
     const payload = sharedPayload();
     if (!payload.lineItems.length) {
       setError('Add at least one line.');
-      return;
+      return false;
     }
     setSaving(true);
     setError('');
     setSuccess('');
     try {
       if (isSalesOrder) {
+        const orderId = (editId && (editKind === 'order' || !editKind) ? editId : '') || heldId.current;
         const body = { ...payload, orderNo: toNum(orderNo || nextOrderNo) };
-        const result = editId && (editKind === 'order' || !editKind)
-          ? await salesOrdersApi.update(editId, body)
+        const result = orderId
+          ? await salesOrdersApi.update(orderId, body)
           : await salesOrdersApi.create(body);
-        setSuccess(`Sales Order #${result.order.orderNo} ${isEditMode ? 'updated' : 'saved'}. No ledger effect.`);
-        if (!isEditMode) {
+        setSuccess(`Sales Order #${result.order.orderNo} ${orderId ? 'updated' : 'saved'}. No ledger effect.`);
+        if (options?.stay) {
+          heldId.current = result.order.id;
+          return true;
+        }
+        if (!orderId) {
           setOrderNo(String((result.order.orderNo || nextOrderNo) + 1));
           setNextOrderNo(prev => prev + 1);
           setLineItems([blankLine(1, defaultGstRate, defaultHsnCode, toNum(dhara))]);
           setRemarks('');
         }
       } else {
-        const body = {
-          ...payload,
-          sourceSalesOrderId: isGoodsReturn ? undefined : (sourceSalesOrderId || undefined),
-          sourceSalesOrderIds: isGoodsReturn ? undefined : selectedSources.map(source => source.id),
-          sourceOrderFormId: isGoodsReturn ? undefined : (sourceOrderFormId || undefined),
-          orderNumber: orderNo || undefined
-        };
-        const result = editId && editKind === 'bill'
-          ? await salesOrdersApi.updateBill(editId, body)
+        const billId = (editId && editKind === 'bill' ? editId : '') || heldId.current;
+        const body = billBody();
+        const result = billId
+          ? await salesOrdersApi.updateBill(billId, body)
           : await salesOrdersApi.createBill(body);
         setSavedBillId(result.bill.id);
         setTypeBillNumber(result.bill.typeBillNumber ?? null);
@@ -1375,16 +1385,20 @@ export const ErpSalesPage: React.FC<Props> = ({ onBack, erpSession }) => {
         setEinvoice(einvoiceFromBill(result.bill));
         setSuccess(
           isGoodsReturn
-            ? `Sales Goods Return #${no} ${isEditMode ? 'updated' : 'saved'}. Credited to party ledger.`
+            ? `Sales Goods Return #${no} ${billId ? 'updated' : 'saved'}. Credited to party ledger.`
             : transactionType === 'SALES CHALLAN'
-              ? `Sales Challan #${no} ${isEditMode ? 'updated' : 'saved'}.`
-              : `${transactionType} bill #${no} ${isEditMode ? 'updated' : 'saved'}. Posted to ledger.`
+              ? `Sales Challan #${no} ${billId ? 'updated' : 'saved'}.`
+              : `${transactionType} bill #${no} ${billId ? 'updated' : 'saved'}. Posted to ledger.`
         );
-        if (!isEditMode) {
+        if (options?.stay) {
+          heldId.current = result.bill.id;
+          return true;
+        }
+        if (!billId) {
           const next = await bankEntriesApi.getNextTypeBillNumber({ transactionType, source: 'order' }).catch(() => null);
           if (next && result.bill.typeBillNumber != null && next.typeBillNumber === result.bill.typeBillNumber) {
             window.location.href = `/erp/sales?edit=${result.bill.id}&kind=bill`;
-            return;
+            return true;
           }
           setLineItems([blankLine(1, defaultGstRate, defaultHsnCode, toNum(dhara))]);
           setSourceSalesOrderId('');
@@ -1403,11 +1417,26 @@ export const ErpSalesPage: React.FC<Props> = ({ onBack, erpSession }) => {
           }
         }
       }
+      return true;
     } catch (err: any) {
       setError(err.message || 'Could not save sales entry.');
+      return false;
     } finally {
       setSaving(false);
     }
+  };
+
+  const pasteCopiedEntry = async (snapshot: unknown) => {
+    const body = snapshot as Record<string, any>;
+    const lines = copyLines(body.lineItems);
+    if (isSalesOrder) {
+      const { orderNo: _orderNo, ...rest } = body;
+      const result = await salesOrdersApi.create({ ...rest, lineItems: lines });
+      window.location.href = `/erp/sales?edit=${result.order.id}&kind=order`;
+      return;
+    }
+    const result = await salesOrdersApi.createBill({ ...body, lineItems: lines });
+    window.location.href = `/erp/sales?edit=${result.bill.id}&kind=bill`;
   };
 
   const printCurrentBill = async () => {
@@ -1575,7 +1604,23 @@ export const ErpSalesPage: React.FC<Props> = ({ onBack, erpSession }) => {
           );
         })()}
 
-        <ErpFormShell onSave={() => void handleSave()} saving={saving}>
+        <ErpFormShell
+          onSave={() => void handleSave()}
+          saving={saving}
+          entryCopy={{
+            key: transactionType,
+            label: `${transactionType} ${isSalesOrder ? (orderNo || '') : (plainBillNo(typeBillNumber) || '')}`.trim(),
+            saved: Boolean((editId && (isSalesOrder ? editKind !== 'bill' : editKind === 'bill')) || heldId.current),
+            canCopy: () => Boolean(partyName.trim() && sharedPayload().lineItems.length),
+            capture: () => {
+              const payload = isSalesOrder ? sharedPayload() : billBody();
+              return { ...payload, lineItems: copyLines(payload.lineItems) };
+            },
+            save: () => handleSave({ stay: true }),
+            paste: pasteCopiedEntry,
+            onError: message => setError(message)
+          }}
+        >
           <section className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 shadow-sm">
             <div className="mb-3 flex items-center justify-between gap-3">
               <h1 className="text-lg font-black uppercase tracking-wide text-gray-900">

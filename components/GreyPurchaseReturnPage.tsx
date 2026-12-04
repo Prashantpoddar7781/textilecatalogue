@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ListOrdered, Loader2 } from 'lucide-react';
 import { greyDispatchesApi, greyPurchaseReturnsApi } from '../services/api';
 import { getGstDefaultsForTransactionType } from '../constants/erpTransactionTypes';
@@ -12,6 +12,7 @@ import { ErpPageBack } from './ErpPageBack';
 import { ErpTopMenu } from './ErpTopMenu';
 import { MasterNameInput } from './MasterNameInput';
 import { useVoucherJump } from '../hooks/useVoucherJump';
+import { omitCopyFields } from '../hooks/useEntryCopyPaste';
 import { stashContinueEntry, takeContinueEntry } from '../utils/continueEntry';
 
 interface Props {
@@ -328,23 +329,9 @@ export const GreyPurchaseReturnPage: React.FC<Props> = ({ onBack, erpSession }) 
     }
   };
 
-  const handleSave = async () => {
-    setSaving(true);
-    setError('');
-    setSuccess('');
-    try {
-      if (!greyPurchaseId) {
-        setError('Select Pur Vno.');
-        setSaving(false);
-        return;
-      }
-      if (!toNum(mts)) {
-        setError('Select taka to return or enter Mts.');
-        setSaving(false);
-        return;
-      }
+  const heldId = useRef(editId || '');
 
-      const payload = {
+  const buildPayload = () => ({
         greyPurchaseId,
         companyName,
         entryType,
@@ -384,13 +371,34 @@ export const GreyPurchaseReturnPage: React.FC<Props> = ({ onBack, erpSession }) 
         adjustBillNo,
         remarks,
         takaDetails: selectedTakaDetails
-      };
-      if (isEditMode && editId) {
-        await greyPurchaseReturnsApi.update(editId, payload);
+  });
+
+  const handleSave = async (options?: { stay?: boolean }) => {
+    if (!greyPurchaseId) {
+      setError('Select Pur Vno.');
+      return false;
+    }
+    if (!toNum(mts)) {
+      setError('Select taka to return or enter Mts.');
+      return false;
+    }
+    setSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      const payload = buildPayload();
+      const id = (isEditMode && editId) || heldId.current;
+      if (id) {
+        await greyPurchaseReturnsApi.update(id, payload);
         setSuccess('Grey purchase return updated.');
+        if (options?.stay) heldId.current = id;
       } else {
-        await greyPurchaseReturnsApi.create(payload);
+        const created = await greyPurchaseReturnsApi.create(payload);
         setSuccess('Grey purchase return saved. Stock updated and return posted to purchase view.');
+        if (options?.stay) {
+          heldId.current = created.entry.id;
+          return true;
+        }
         setPurSr('');
         setGreyPurchaseId('');
         setPcs('');
@@ -400,11 +408,19 @@ export const GreyPurchaseReturnPage: React.FC<Props> = ({ onBack, erpSession }) 
         setVoucherNo(String(meta.nextVoucherNo || 1));
         setChallanNo(String(meta.nextChallanNo || 1));
       }
+      return true;
     } catch (err: any) {
       setError(err.message || 'Could not save grey purchase return.');
+      return false;
     } finally {
       setSaving(false);
     }
+  };
+
+  const pasteCopiedEntry = async (snapshot: unknown) => {
+    const body = omitCopyFields(snapshot as Record<string, unknown>, ['voucherNo', 'challanNo']);
+    const created = await greyPurchaseReturnsApi.create(body);
+    window.location.href = `/erp/grey-purchase-return?edit=${created.entry.id}`;
   };
 
   const deleteDocument = async () => {
@@ -443,7 +459,21 @@ export const GreyPurchaseReturnPage: React.FC<Props> = ({ onBack, erpSession }) 
             Loading...
           </div>
         ) : (
-          <ErpFormShell onSave={handleSave} saving={saving} className="space-y-4">
+          <ErpFormShell
+            onSave={() => { void handleSave(); }}
+            saving={saving}
+            className="space-y-4"
+            entryCopy={{
+              key: entryType || 'GREY PURCHASE RETURN',
+              label: `${entryType || 'GREY PURCHASE RETURN'} ${voucherNo || ''}`.trim(),
+              saved: Boolean((isEditMode && editId) || heldId.current),
+              canCopy: () => Boolean(greyPurchaseId && toNum(mts) > 0),
+              capture: () => buildPayload(),
+              save: () => handleSave({ stay: true }),
+              paste: pasteCopiedEntry,
+              onError: message => setError(message)
+            }}
+          >
             <section className="rounded-2xl border border-rose-200 bg-rose-50/50 p-4 shadow-sm">
               <p className="mb-3 text-[10px] font-black uppercase tracking-widest text-rose-700">Grey Sales / Return · Header</p>
               <div className="grid gap-3 md:grid-cols-4 xl:grid-cols-6">

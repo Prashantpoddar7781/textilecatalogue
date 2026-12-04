@@ -6,6 +6,7 @@ interface Props {
   saving?: boolean;
   title?: string;
   message?: string;
+  confirmLabel?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -15,6 +16,7 @@ export const ErpSaveConfirmDialog: React.FC<Props> = ({
   saving,
   title = 'Save this entry?',
   message = 'Press Yes to save or No to continue editing.',
+  confirmLabel = 'Yes, Save',
   onConfirm,
   onCancel
 }) => {
@@ -28,7 +30,18 @@ export const ErpSaveConfirmDialog: React.FC<Props> = ({
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-4">
-      <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="erp-save-confirm-title">
+      <div
+        className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="erp-save-confirm-title"
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !saving) {
+            event.preventDefault();
+            onCancel();
+          }
+        }}
+      >
         <div className="flex items-start justify-between gap-3">
           <div>
             <h3 id="erp-save-confirm-title" className="text-base font-black text-gray-900">{title}</h3>
@@ -55,7 +68,7 @@ export const ErpSaveConfirmDialog: React.FC<Props> = ({
             className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-black text-white disabled:opacity-60"
           >
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-            {saving ? 'Saving...' : 'Yes, Save'}
+            {saving ? 'Saving...' : confirmLabel}
           </button>
         </div>
       </div>

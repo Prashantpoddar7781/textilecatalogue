@@ -178,19 +178,9 @@ export const TdsNotePage: React.FC<Props> = ({ onBack, erpSession }) => {
     setPartyName(supplier.name);
   };
 
-  const save = async () => {
-    if (!partyName.trim()) {
-      setError('Choose the supplier.');
-      return;
-    }
-    if (!(base > 0)) {
-      setError('Type the amount TDS is calculated on.');
-      return;
-    }
-    setSaving(true);
-    setError('');
+  const noteBody = () => {
     const matched = suppliers.find(row => row.name.trim().toLowerCase() === partyName.trim().toLowerCase());
-    const body = {
+    return {
       noteType: noteType.value,
       partyName: matched?.name || partyName.trim(),
       supplierId: matched?.id || supplierId || undefined,
@@ -201,10 +191,29 @@ export const TdsNotePage: React.FC<Props> = ({ onBack, erpSession }) => {
       paidAmount: isPaid ? tdsAmount : (Number(paidAmount) || 0),
       isPaid
     };
+  };
+
+  const save = async (options?: { stay?: boolean }) => {
+    if (!partyName.trim()) {
+      setError('Choose the supplier.');
+      return false;
+    }
+    if (!(base > 0)) {
+      setError('Type the amount TDS is calculated on.');
+      return false;
+    }
+    setSaving(true);
+    setError('');
     try {
-      if (editingId) await creditDebitNotesApi.update(editingId, body);
-      else await creditDebitNotesApi.create(body);
+      const body = noteBody();
+      const result = editingId
+        ? await creditDebitNotesApi.update(editingId, body)
+        : await creditDebitNotesApi.create(body);
       rememberEntryType('tds-note', noteType.value);
+      if (options?.stay) {
+        setEditingId(result.note.id);
+        return true;
+      }
       setEditingId('');
       setTdsOnAmount('');
       setRemarks('');
@@ -213,11 +222,18 @@ export const TdsNotePage: React.FC<Props> = ({ onBack, erpSession }) => {
       setIsPaid(false);
       if (window.location.search) window.history.replaceState(null, '', '/erp/notes/tds');
       await Promise.all([loadNext(noteType.value), loadNotes(noteType.value)]);
+      return true;
     } catch (err: any) {
       setError(err.message || 'Could not save the note.');
+      return false;
     } finally {
       setSaving(false);
     }
+  };
+
+  const pasteCopiedEntry = async (snapshot: unknown) => {
+    const { note } = await creditDebitNotesApi.create(snapshot as Record<string, unknown>);
+    window.location.href = `/erp/notes/tds?edit=${note.id}`;
   };
 
   const openNote = (note: CreditDebitNote) => {
@@ -246,7 +262,20 @@ export const TdsNotePage: React.FC<Props> = ({ onBack, erpSession }) => {
             <Loader2 className="h-4 w-4 animate-spin" /> Opening the note
           </div>
         ) : (
-          <ErpFormShell onSave={save} saving={saving}>
+          <ErpFormShell
+            onSave={() => { void save(); }}
+            saving={saving}
+            entryCopy={{
+              key: noteType.value,
+              label: `${noteType.label} ${voucherText || noteNumber || ''}`.trim(),
+              saved: Boolean(editingId),
+              canCopy: () => Boolean(partyName.trim() && base > 0),
+              capture: () => noteBody(),
+              save: () => save({ stay: true }),
+              paste: pasteCopiedEntry,
+              onError: message => setError(message)
+            }}
+          >
             <div className="rounded-2xl bg-white p-4 shadow-sm">
               <div className="grid gap-3 md:grid-cols-5">
                 <label>

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, ListOrdered, Loader2 } from 'lucide-react';
 import { GREY_QUALITY_OPTIONS } from '../constants/greyQualities';
 import { getGstDefaultsForTransactionType } from '../constants/erpTransactionTypes';
@@ -22,6 +22,7 @@ import { MasterNameInput } from './MasterNameInput';
 import { QualityInformationDialog } from './QualityInformationDialog';
 import { partyDhara } from '../utils/partyBillingTerms';
 import { useVoucherJump } from '../hooks/useVoucherJump';
+import { copyLines } from '../hooks/useEntryCopyPaste';
 import { stashContinueEntry, takeContinueEntry } from '../utils/continueEntry';
 import { parseVoucherNumber } from '../utils/parseVoucherNumber';
 
@@ -465,27 +466,9 @@ export const GreyPurchasePage: React.FC<Props> = ({ onBack, erpSession }) => {
     if (matched) setStateCode(matched.code);
   };
 
-  const handleSave = async () => {
-    setSaving(true);
-    setError('');
-    setSuccess('');
-    try {
-      if (!partyName.trim()) {
-        setError('Party A/C is required.');
-        setSaving(false);
-        return;
-      }
-      if (!knownSupplier(partyName) && !allowUnknownParty) {
-        promptIfNewParty(partyName);
-        setSaving(false);
-        return;
-      }
-      if (needsManualState) {
-        setError('Select state / GST type source: party GSTIN or state.');
-        setSaving(false);
-        return;
-      }
-      const payload = {
+  const heldId = useRef(editId || '');
+
+  const buildPayload = () => ({
         companyName,
         supplierId: supplierId || undefined,
         partyName: partyName.trim(),
@@ -520,17 +503,41 @@ export const GreyPurchasePage: React.FC<Props> = ({ onBack, erpSession }) => {
         paidDate: paidDate || undefined,
         despatchMts: toNum(despatchMts),
         remarks
-      };
+  });
 
-      if (isEditMode && editId) {
-        await greyPurchasesApi.update(editId, payload);
+  const handleSave = async (options?: { stay?: boolean }) => {
+    if (!partyName.trim()) {
+      setError('Party A/C is required.');
+      return false;
+    }
+    if (!knownSupplier(partyName) && !allowUnknownParty) {
+      promptIfNewParty(partyName);
+      return false;
+    }
+    if (needsManualState) {
+      setError('Select state / GST type source: party GSTIN or state.');
+      return false;
+    }
+    setSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      const payload = buildPayload();
+      const id = (isEditMode && editId) || heldId.current;
+      if (id) {
+        await greyPurchasesApi.update(id, payload);
         setSuccess('Grey purchase updated.');
+        if (options?.stay) heldId.current = id;
       } else {
         const created = await greyPurchasesApi.create(payload);
         const voucher = formatSeriesBillNumber('GREY PURCHASE', created.entry?.typeBillNumber ?? typeBillNumber);
         setSuccess(voucher
           ? `Grey purchase saved as ${voucher} and posted to godown inventory.`
           : 'Grey purchase saved and posted to godown inventory.');
+        if (options?.stay) {
+          heldId.current = created.entry.id;
+          return true;
+        }
         setBillNo('');
         setRecTaka('');
         setRecMts('');
@@ -547,11 +554,23 @@ export const GreyPurchasePage: React.FC<Props> = ({ onBack, erpSession }) => {
         setSrNo(String(meta.nextSrNo || 1));
         setTypeBillNumber(meta.nextTypeBillNumber ?? null);
       }
+      return true;
     } catch (err: any) {
       setError(err.message || 'Could not save grey purchase.');
+      return false;
     } finally {
       setSaving(false);
     }
+  };
+
+  const pasteCopiedEntry = async (snapshot: unknown) => {
+    const body = snapshot as Record<string, any>;
+    const { typeBillNumber: _voucher, srNo: _sr, ...rest } = body;
+    const created = await greyPurchasesApi.create({
+      ...rest,
+      lineItems: copyLines(rest.lineItems)
+    });
+    window.location.href = `/erp/grey-purchase?edit=${created.entry.id}`;
   };
 
   const deleteDocument = async () => {
@@ -596,7 +615,24 @@ export const GreyPurchasePage: React.FC<Props> = ({ onBack, erpSession }) => {
           </div>
         ) : (
           <>
-          <ErpFormShell onSave={handleSave} saving={saving} className="space-y-4">
+          <ErpFormShell
+            onSave={() => { void handleSave(); }}
+            saving={saving}
+            className="space-y-4"
+            entryCopy={{
+              key: GREY_TYPE,
+              label: `GREY PURCHASE ${formatSeriesBillNumber(GREY_TYPE, typeBillNumber) || voucherInput || ''}`.trim(),
+              saved: Boolean((isEditMode && editId) || heldId.current),
+              canCopy: () => Boolean(partyName.trim() && (toNum(recMts) > 0 || toNum(grossAmount) > 0 || itemLines.some(line => String(line.quality || '').trim()))),
+              capture: () => {
+                const payload = buildPayload();
+                return { ...payload, lineItems: copyLines(payload.lineItems) };
+              },
+              save: () => handleSave({ stay: true }),
+              paste: pasteCopiedEntry,
+              onError: message => setError(message)
+            }}
+          >
             <form onSubmit={e => e.preventDefault()} className="space-y-4">
             <section className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
               <div className="grid gap-3 md:grid-cols-4 xl:grid-cols-6">

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ListOrdered, Loader2 } from 'lucide-react';
 import { millReceiptsApi } from '../services/api';
 import { getGstDocumentType, getItcEligibility, gstReturnSection, postingDiscountAccount, postingTdsAccount, postingTdsPercent, resolveDefaultTdsPercent } from '../constants/erpTransactionPostingRules';
@@ -17,6 +17,7 @@ import { PhotoPartyDetails, matchPhotoParty, photoPartyDetails, photoPartyState 
 import { ErpTopMenu } from './ErpTopMenu';
 import { MillReceiptTakaModal } from './MillReceiptTakaModal';
 import { useVoucherJump } from '../hooks/useVoucherJump';
+import { omitCopyFields } from '../hooks/useEntryCopyPaste';
 import { stashContinueEntry, takeContinueEntry } from '../utils/continueEntry';
 
 interface Props {
@@ -704,28 +705,15 @@ export const MillReceiptPage: React.FC<Props> = ({ onBack, erpSession }) => {
     await openLineTakas(line);
   };
 
-  const handleSave = async () => {
-    setSaving(true);
-    setError('');
-    setSuccess('');
-    try {
-      if (!millName.trim()) throw new Error('Mill A/C is required.');
-      if (!lines.length) throw new Error('Select at least one dispatch challan.');
-      if (lines.some(line => !line.lotNo.trim())) throw new Error('Each challan needs a lot number.');
-      if (!isReturn && lines.some(line => !toNum(line.recMts))) {
-        throw new Error('Enter finish metres for every challan.');
-      }
-      if (isReturn && lines.some(line => !toNum(line.greyMts))) {
-        throw new Error('Select returned takas for every challan.');
-      }
+  const heldId = useRef(editId || '');
 
-      const effectiveTdsOn = isReturn
-        ? 0
-        : (tdsOnAmtTouched && toNum(tdsOnAmt) > 0 ? toNum(tdsOnAmt) : taxableAmount);
-      const effectiveTdsPct = isReturn ? 0 : toNum(tdsPercent);
-      const effectiveTdsAmt = isReturn ? 0 : round2(effectiveTdsOn * effectiveTdsPct / 100);
-
-      const payload = {
+  const buildPayload = () => {
+    const effectiveTdsOn = isReturn
+      ? 0
+      : (tdsOnAmtTouched && toNum(tdsOnAmt) > 0 ? toNum(tdsOnAmt) : taxableAmount);
+    const effectiveTdsPct = isReturn ? 0 : toNum(tdsPercent);
+    const effectiveTdsAmt = isReturn ? 0 : round2(effectiveTdsOn * effectiveTdsPct / 100);
+    return {
         companyName,
         millName: millName.trim(),
         millGstin: millGstin || undefined,
@@ -765,24 +753,58 @@ export const MillReceiptPage: React.FC<Props> = ({ onBack, erpSession }) => {
           jobRate: isReturn ? 0 : toNum(line.jobRate),
           takaDetails: line.takaDetails
         }))
-      };
+    };
+  };
 
+  const handleSave = async (options?: { stay?: boolean }) => {
+    if (!millName.trim()) {
+      setError('Mill A/C is required.');
+      return false;
+    }
+    if (!lines.length) {
+      setError('Select at least one dispatch challan.');
+      return false;
+    }
+    if (lines.some(line => !line.lotNo.trim())) {
+      setError('Each challan needs a lot number.');
+      return false;
+    }
+    if (!isReturn && lines.some(line => !toNum(line.recMts))) {
+      setError('Enter finish metres for every challan.');
+      return false;
+    }
+    if (isReturn && lines.some(line => !toNum(line.greyMts))) {
+      setError('Select returned takas for every challan.');
+      return false;
+    }
+    setSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      const existing = Boolean((isEditMode && editId) || heldId.current);
+      const payload = buildPayload();
       const saved = await millReceiptsApi.saveBatch(payload);
       const savedLines = (saved.entries || []).map(lineFromReceipt);
       const challanCount = savedLines.length || lines.length;
-      if (isEditMode && editId) {
+      const firstId = saved.entries?.[0]?.id || heldId.current;
+      if (existing) {
         setLines(savedLines);
         setSuccess(
           isReturn
             ? `Mill return updated with ${challanCount} challan${challanCount === 1 ? '' : 's'}. Not posted to ledger.`
             : `Mill receipt ${voucherNo} updated with ${challanCount} challan${challanCount === 1 ? '' : 's'}.`
         );
+        if (options?.stay && firstId) heldId.current = firstId;
       } else {
         setSuccess(
           isReturn
             ? `Mill return saved with ${challanCount} challan${challanCount === 1 ? '' : 's'}. Grey restored to godown; not posted to ledger.`
             : `Mill receipt ${voucherNo} saved with ${challanCount} challan${challanCount === 1 ? '' : 's'}.`
         );
+        if (options?.stay && firstId) {
+          heldId.current = firstId;
+          return true;
+        }
         const meta = await millReceiptsApi.getMeta();
         setVoucherNo(String(meta.nextVoucherNo || 1));
         setLotNo('');
@@ -799,11 +821,27 @@ export const MillReceiptPage: React.FC<Props> = ({ onBack, erpSession }) => {
         resetLine();
         setSelectedTakaDetails([]);
       }
+      return true;
     } catch (err: any) {
       setError(err.message || 'Could not save mill receipt.');
+      return false;
     } finally {
       setSaving(false);
     }
+  };
+
+  const pasteCopiedEntry = async (snapshot: unknown) => {
+    const body = omitCopyFields(snapshot as Record<string, unknown>, ['voucherNo']);
+    const lines = Array.isArray((body as { lines?: unknown[] }).lines)
+      ? ((body as { lines: Record<string, any>[] }).lines).map(line => {
+        const { id, ...rest } = line;
+        return rest;
+      })
+      : [];
+    const saved = await millReceiptsApi.saveBatch({ ...body, lines });
+    const id = saved.entries?.[0]?.id;
+    if (!id) throw new Error('Could not open the copied mill receipt.');
+    window.location.href = `/erp/mill-receipt?edit=${id}`;
   };
 
   const deleteDocument = async () => {
@@ -874,7 +912,20 @@ export const MillReceiptPage: React.FC<Props> = ({ onBack, erpSession }) => {
         {error && <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{error}</div>}
         {success && <div className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-700">{success}</div>}
 
-        <ErpFormShell onSave={() => void handleSave()} saving={saving}>
+        <ErpFormShell
+          onSave={() => void handleSave()}
+          saving={saving}
+          entryCopy={{
+            key: entryType,
+            label: `${entryType} ${voucherNo || ''}`.trim(),
+            saved: Boolean((isEditMode && editId) || heldId.current),
+            canCopy: () => Boolean(millName.trim() && lines.length),
+            capture: () => buildPayload(),
+            save: () => handleSave({ stay: true }),
+            paste: pasteCopiedEntry,
+            onError: message => setError(message)
+          }}
+        >
           <section className="rounded-2xl border bg-white p-4 shadow-sm md:p-5">
             <div className="mb-4 flex items-center justify-between">
               <h1 className="text-lg font-black uppercase tracking-wide text-gray-900">

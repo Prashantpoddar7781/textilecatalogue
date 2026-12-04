@@ -35,6 +35,7 @@ import { GstTypeSelect, useMissingGstPrompt } from './GstTypeField';
 import { partyDhara } from '../utils/partyBillingTerms';
 import { roundRupee } from '../utils/rupeeRound';
 import { useVoucherJump } from '../hooks/useVoucherJump';
+import { omitCopyFields } from '../hooks/useEntryCopyPaste';
 
 interface Props {
   noteType?: CreditDebitNoteType;
@@ -516,24 +517,7 @@ export const CreditDebitNotePage: React.FC<Props> = ({ noteType: initialNoteType
     void loadMaster(noteType);
   };
 
-  const saveNote = async () => {
-    if (!partyName.trim()) {
-      alert(`${noteType.partyType === 'customer' ? 'Customer' : 'Supplier'} name is required.`);
-      return;
-    }
-    if (
-      !editingId
-      && warnsOnManualEntry(noteType.series)
-      && allocatedVoucher
-      && voucherNumber.trim()
-      && voucherNumber.trim() !== allocatedVoucher
-    ) {
-      if (!confirm(`Voucher no. was changed from ${allocatedVoucher} to ${voucherNumber}. Continue?`)) return;
-    }
-    setSaving(true);
-    setError('');
-    setSuccess('');
-    const payload = {
+  const notePayload = () => ({
       noteType: noteType.value,
       companyName,
       noteNumber: noteNumber || formatNoteNumber(noteType.series, voucherNumber),
@@ -569,19 +553,52 @@ export const CreditDebitNotePage: React.FC<Props> = ({ noteType: initialNoteType
         || pendingBills.find(b => String(b.billNumber) === String(adjustBillNumber || refBillNumber))?.billId,
       remarks: remarks || undefined,
       isTally
-    };
+  });
+
+  const saveNote = async (options?: { stay?: boolean }) => {
+    if (!partyName.trim()) {
+      alert(`${noteType.partyType === 'customer' ? 'Customer' : 'Supplier'} name is required.`);
+      return false;
+    }
+    if (
+      !editingId
+      && warnsOnManualEntry(noteType.series)
+      && allocatedVoucher
+      && voucherNumber.trim()
+      && voucherNumber.trim() !== allocatedVoucher
+    ) {
+      if (!confirm(`Voucher no. was changed from ${allocatedVoucher} to ${voucherNumber}. Continue?`)) return false;
+    }
+    setSaving(true);
+    setError('');
+    setSuccess('');
     try {
+      const payload = notePayload();
       const { note } = editingId
         ? await creditDebitNotesApi.update(editingId, payload)
         : await creditDebitNotesApi.create(payload);
       setSuccess(`Saved ${noteType.label} voucher #${printedNoteVoucher(note.voucherNumber) || note.voucherNumber} for ${note.partyName}.`);
+      if (options?.stay) {
+        setEditingId(note.id);
+        return true;
+      }
       startNew();
       void loadNotes(noteType);
+      return true;
     } catch (err: any) {
       setError(err.message || 'Could not save note.');
+      return false;
     } finally {
       setSaving(false);
     }
+  };
+
+  const pasteCopiedEntry = async (snapshot: unknown) => {
+    const body = omitCopyFields(snapshot as Record<string, unknown>, ['noteNumber', 'voucherNumber']);
+    const { note } = await creditDebitNotesApi.create(body);
+    const url = new URL(window.location.href);
+    url.searchParams.set('edit', note.id);
+    window.location.href = `${url.pathname}?${url.searchParams.toString()}`;
   };
 
   const deleteDocument = async () => {
@@ -681,7 +698,20 @@ export const CreditDebitNotePage: React.FC<Props> = ({ noteType: initialNoteType
           {success && <div className="mt-4 rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm font-semibold text-green-700">{success}</div>}
           {loadingEdit && <div className="mt-4 flex items-center gap-2 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading note…</div>}
 
-          <ErpFormShell onSave={saveNote} saving={saving}>
+          <ErpFormShell
+            onSave={() => { void saveNote(); }}
+            saving={saving}
+            entryCopy={{
+              key: noteType.value,
+              label: `${noteType.label} ${voucherNumber || ''}`.trim(),
+              saved: Boolean(editingId),
+              canCopy: () => Boolean(partyName.trim() && toNum(grossAmount) > 0),
+              capture: () => notePayload(),
+              save: () => saveNote({ stay: true }),
+              paste: pasteCopiedEntry,
+              onError: message => setError(message)
+            }}
+          >
           <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <div><label className={labelClass}>Company</label><input className={inputClass} value={companyName} onChange={e => setCompanyName(e.target.value)} /></div>
             <div>

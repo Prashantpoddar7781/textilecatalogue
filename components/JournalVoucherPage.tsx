@@ -315,22 +315,35 @@ export const JournalVoucherPage: React.FC<Props> = ({ onBack, erpSession }) => {
     setShowAccountsDialog(false);
   };
 
-  const save = async () => {
+  const journalPayload = () => ({
+    partyType,
+    partyName: partyName.trim(),
+    customerId: customerId || undefined,
+    supplierId: supplierId || undefined,
+    oppositeAccount: oppositeAccount.trim(),
+    partySide,
+    amount: amountValue,
+    voucherDate,
+    companyName,
+    narration: narration.trim() || undefined
+  });
+
+  const save = async (options?: { stay?: boolean }) => {
     if (!partyName.trim()) {
       setError('Party name is required.');
-      return;
+      return false;
     }
     if (partiesReady && !partyIsKnown(partyName) && dismissedParty.current !== partyName.trim().toLowerCase()) {
       promptNewParty(partyName);
-      return;
+      return false;
     }
     if (!oppositeAccount.trim()) {
       setError('Opposite A/C is required.');
-      return;
+      return false;
     }
     if (!(amountValue > 0)) {
       setError('Enter an amount.');
-      return;
+      return false;
     }
     if (
       !editingId
@@ -339,36 +352,37 @@ export const JournalVoucherPage: React.FC<Props> = ({ onBack, erpSession }) => {
       && voucherInput.trim()
       && voucherInput.trim() !== allocatedVoucher
     ) {
-      if (!confirm(`Voucher no. was changed from ${allocatedVoucher} to ${voucherInput}. Continue?`)) return;
+      if (!confirm(`Voucher no. was changed from ${allocatedVoucher} to ${voucherInput}. Continue?`)) return false;
     }
 
     setSaving(true);
     setError('');
     setSuccess('');
     try {
-      const payload = {
-        partyType,
-        partyName: partyName.trim(),
-        customerId: customerId || undefined,
-        supplierId: supplierId || undefined,
-        oppositeAccount: oppositeAccount.trim(),
-        partySide,
-        amount: amountValue,
-        voucherDate,
-        companyName,
-        narration: narration.trim() || undefined
-      };
+      const payload = journalPayload();
       const { voucher } = editingId
         ? await journalVouchersApi.update(editingId, payload)
         : await journalVouchersApi.create(payload);
+      if (options?.stay) {
+        setEditingId(voucher.id);
+        setSuccess(`Saved journal ${voucher.voucherNumber} for ${voucher.partyName}. Ledger only — no bank A/C.`);
+        return true;
+      }
       startNew();
       setSuccess(`Saved journal ${voucher.voucherNumber} for ${voucher.partyName}. Ledger only — no bank A/C.`);
       void loadList();
+      return true;
     } catch (err: any) {
       setError(err.message || 'Could not save journal voucher.');
+      return false;
     } finally {
       setSaving(false);
     }
+  };
+
+  const pasteCopiedEntry = async (snapshot: unknown) => {
+    const { voucher } = await journalVouchersApi.create(snapshot as Record<string, unknown>);
+    window.location.href = `/erp/journal?edit=${voucher.id}`;
   };
 
   const deleteDocument = async () => {
@@ -414,7 +428,21 @@ export const JournalVoucherPage: React.FC<Props> = ({ onBack, erpSession }) => {
               {error && <p className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">{error}</p>}
               {success && <p className="mt-3 rounded-xl bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700">{success}</p>}
 
-              <ErpFormShell onSave={save} saving={saving} className="mt-5">
+              <ErpFormShell
+                onSave={() => { void save(); }}
+                saving={saving}
+                className="mt-5"
+                entryCopy={{
+                  key: JOURNAL_TYPE,
+                  label: `${JOURNAL_TYPE} ${voucherInput || typeBillNumber || ''}`.trim(),
+                  saved: Boolean(editingId),
+                  canCopy: () => Boolean(partyName.trim() && oppositeAccount.trim() && amountValue > 0),
+                  capture: () => journalPayload(),
+                  save: () => save({ stay: true }),
+                  paste: pasteCopiedEntry,
+                  onError: message => setError(message)
+                }}
+              >
                 <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
                   <div>
                     <label className={labelClass}>Company</label>

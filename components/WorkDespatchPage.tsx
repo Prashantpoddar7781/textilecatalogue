@@ -14,6 +14,7 @@ import { ErpPageBack } from './ErpPageBack';
 import { ErpTopMenu } from './ErpTopMenu';
 import { MasterNameInput } from './MasterNameInput';
 import { useVoucherJump } from '../hooks/useVoucherJump';
+import { copyLines } from '../hooks/useEntryCopyPaste';
 import { rememberEntryType, rememberedEntryType } from '../utils/continueEntry';
 
 interface Props {
@@ -330,20 +331,12 @@ export const WorkDespatchPage: React.FC<Props> = ({ onBack, erpSession }) => {
     amount: round2(lines.reduce((s, r) => s + toNum(r.amount), 0))
   }), [lines]);
 
-  const handleSave = async () => {
-    setSaving(true);
-    setError('');
-    setSuccess('');
-    try {
-      if (!partyName.trim()) throw new Error('Party is required.');
-      if (!parties.some(p => p.name.toLowerCase() === partyName.trim().toLowerCase()) && !allowUnknownParty) {
-        promptIfNewParty(partyName);
-        setSaving(false);
-        return;
-      }
-      const validLines = lines.filter(l => l.itemName.trim() && (toNum(l.pcs) > 0 || toNum(l.mtsQty) > 0));
-      if (!validLines.length) throw new Error('Add at least one item line.');
-      const payload = {
+  const heldId = useRef(editId || '');
+
+  const buildPayload = () => {
+    const validLines = lines.filter(l => l.itemName.trim() && (toNum(l.pcs) > 0 || toNum(l.mtsQty) > 0));
+    return {
+      validLines,
         companyName,
         transactionType,
         partyName: partyName.trim(),
@@ -366,12 +359,40 @@ export const WorkDespatchPage: React.FC<Props> = ({ onBack, erpSession }) => {
         rateInChallan,
         lineItems: validLines
       };
-      if (isEditMode && editId) {
-        await workDespatchesApi.update(editId, payload);
+  };
+
+  const handleSave = async (options?: { stay?: boolean }) => {
+    if (!partyName.trim()) {
+      setError('Party is required.');
+      return false;
+    }
+    if (!parties.some(p => p.name.toLowerCase() === partyName.trim().toLowerCase()) && !allowUnknownParty) {
+      promptIfNewParty(partyName);
+      return false;
+    }
+    const payload = buildPayload();
+    if (!payload.validLines.length) {
+      setError('Add at least one item line.');
+      return false;
+    }
+    const { validLines: _lines, ...body } = payload;
+    setSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      const id = (isEditMode && editId) || heldId.current;
+      if (id) {
+        await workDespatchesApi.update(id, body);
         setSuccess('Work despatch updated.');
+        if (options?.stay) heldId.current = id;
       } else {
-        await workDespatchesApi.create(payload);
+        const created = await workDespatchesApi.create(body);
         setSuccess('Work despatch saved. No ledger posting (despatch only).');
+        if (options?.stay) {
+          heldId.current = created.entry.id;
+          setEditId(created.entry.id);
+          return true;
+        }
         rememberEntryType('work-despatch', transactionType);
         const meta = await workDespatchesApi.getMeta();
         const seriesNext = meta.nextByType || {};
@@ -383,11 +404,23 @@ export const WorkDespatchPage: React.FC<Props> = ({ onBack, erpSession }) => {
         setRemarks('');
         setVehicleNo('');
       }
+      return true;
     } catch (err: any) {
       setError(err.message || 'Could not save work despatch.');
+      return false;
     } finally {
       setSaving(false);
     }
+  };
+
+  const pasteCopiedEntry = async (snapshot: unknown) => {
+    const body = snapshot as Record<string, any>;
+    const { challanNo: _challan, ...rest } = body;
+    const created = await workDespatchesApi.create({
+      ...rest,
+      lineItems: copyLines(rest.lineItems)
+    });
+    window.location.href = `/erp/work-despatch?edit=${created.entry.id}`;
   };
 
   const deleteDocument = async () => {
@@ -426,7 +459,24 @@ export const WorkDespatchPage: React.FC<Props> = ({ onBack, erpSession }) => {
         {error && <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{error}</div>}
         {success && <div className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-700">{success}</div>}
 
-        <ErpFormShell onSave={() => void handleSave()} saving={saving}>
+        <ErpFormShell
+          onSave={() => void handleSave()}
+          saving={saving}
+          entryCopy={{
+            key: transactionType,
+            label: `${transactionType} ${challanNo || ''}`.trim(),
+            saved: Boolean(editId || heldId.current),
+            canCopy: () => Boolean(partyName.trim() && buildPayload().validLines.length),
+            capture: () => {
+              const payload = buildPayload();
+              const { validLines: _lines, ...body } = payload;
+              return { ...body, lineItems: copyLines(body.lineItems) };
+            },
+            save: () => handleSave({ stay: true }),
+            paste: pasteCopiedEntry,
+            onError: message => setError(message)
+          }}
+        >
           <section className="rounded-2xl border border-violet-200 bg-violet-50/40 p-4 shadow-sm">
             <div className="mb-3 flex items-center justify-between">
               <h1 className="text-lg font-black uppercase tracking-wide text-gray-900">Work Despatch Entry</h1>

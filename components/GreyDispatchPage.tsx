@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ListOrdered, Loader2 } from 'lucide-react';
 import { greyDispatchesApi } from '../services/api';
 import { ErpSession, GreyReceiptSummary, GreyTakaDetailRow } from '../types';
@@ -10,6 +10,7 @@ import { ErpPageBack } from './ErpPageBack';
 import { ErpTopMenu } from './ErpTopMenu';
 import { MasterNameInput } from './MasterNameInput';
 import { useVoucherJump } from '../hooks/useVoucherJump';
+import { omitCopyFields } from '../hooks/useEntryCopyPaste';
 import { rememberEntryType, rememberedEntryType, stashContinueEntry, takeContinueEntry } from '../utils/continueEntry';
 import { parseVoucherNumber } from '../utils/parseVoucherNumber';
 
@@ -275,28 +276,9 @@ export const GreyDispatchPage: React.FC<Props> = ({ onBack, erpSession }) => {
     }
   };
 
-  const handleSave = async () => {
-    setSaving(true);
-    setError('');
-    setSuccess('');
-    try {
-      if (!greyPurchaseId) {
-        setError('Select a Pur Sr. grey receipt.');
-        setSaving(false);
-        return;
-      }
-      if (!millName.trim()) {
-        setError('Mill is required.');
-        setSaving(false);
-        return;
-      }
-      if (!toNum(despMts)) {
-        setError('Select taka to dispatch or enter Desp. Mts.');
-        setSaving(false);
-        return;
-      }
+  const heldId = useRef(editId || '');
 
-      const payload = {
+  const buildPayload = () => ({
         greyPurchaseId,
         companyName,
         transactionType,
@@ -323,17 +305,42 @@ export const GreyDispatchPage: React.FC<Props> = ({ onBack, erpSession }) => {
         vehicleNo,
         ewayBillNo,
         srNo: toNum(srNo)
-      };
-      if (isEditMode && editId) {
-        await greyDispatchesApi.update(editId, payload);
+  });
+
+  const handleSave = async (options?: { stay?: boolean }) => {
+    if (!greyPurchaseId) {
+      setError('Select a Pur Sr. grey receipt.');
+      return false;
+    }
+    if (!millName.trim()) {
+      setError('Mill is required.');
+      return false;
+    }
+    if (!toNum(despMts)) {
+      setError('Select taka to dispatch or enter Desp. Mts.');
+      return false;
+    }
+    setSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      const payload = buildPayload();
+      const id = (isEditMode && editId) || heldId.current;
+      if (id) {
+        await greyDispatchesApi.update(id, payload);
         setSuccess('Grey dispatch updated.');
+        if (options?.stay) heldId.current = id;
       } else {
-        await greyDispatchesApi.create(payload);
+        const created = await greyDispatchesApi.create(payload);
         setSuccess(
           transactionType === 'REPROCESS'
             ? 'REPROCESS dispatch saved — grey re-sent to mill from returned stock.'
             : 'Grey dispatch saved and stock updated in godown.'
         );
+        if (options?.stay) {
+          heldId.current = created.entry.id;
+          return true;
+        }
         rememberEntryType('grey-dispatch', transactionType);
         setMillLotNo('');
         setPurSr('');
@@ -363,11 +370,19 @@ export const GreyDispatchPage: React.FC<Props> = ({ onBack, erpSession }) => {
         setChallanNo(nextNo);
         setLoadedChallan(nextNo);
       }
+      return true;
     } catch (err: any) {
       setError(err.message || 'Could not save grey dispatch.');
+      return false;
     } finally {
       setSaving(false);
     }
+  };
+
+  const pasteCopiedEntry = async (snapshot: unknown) => {
+    const body = omitCopyFields(snapshot as Record<string, unknown>, ['challanNo', 'srNo']);
+    const created = await greyDispatchesApi.create(body);
+    window.location.href = `/erp/grey-dispatch?edit=${created.entry.id}`;
   };
 
   const deleteDocument = async () => {
@@ -406,7 +421,21 @@ export const GreyDispatchPage: React.FC<Props> = ({ onBack, erpSession }) => {
             Loading...
           </div>
         ) : (
-          <ErpFormShell onSave={handleSave} saving={saving} className="space-y-4">
+          <ErpFormShell
+            onSave={() => { void handleSave(); }}
+            saving={saving}
+            className="space-y-4"
+            entryCopy={{
+              key: transactionType,
+              label: `${transactionType} ${challanNo || ''}`.trim(),
+              saved: Boolean((isEditMode && editId) || heldId.current),
+              canCopy: () => Boolean(greyPurchaseId && millName.trim() && toNum(despMts) > 0),
+              capture: () => buildPayload(),
+              save: () => handleSave({ stay: true }),
+              paste: pasteCopiedEntry,
+              onError: message => setError(message)
+            }}
+          >
             <section className="rounded-2xl border border-orange-200 bg-orange-50/50 p-4 shadow-sm">
               <p className="mb-3 text-[10px] font-black uppercase tracking-widest text-orange-700">Mill Dispatch · Header</p>
               <div className="grid gap-3 md:grid-cols-4 xl:grid-cols-6">

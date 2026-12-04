@@ -1175,20 +1175,8 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  const saveEntry = async () => {
-    if (!form.partyName.trim()) {
-      alert('A/C Name (party) is required.');
-      return;
-    }
-    if (!form.bankName.trim()) {
-      alert('Bank / Cash account is required.');
-      return;
-    }
+  const bankPayload = () => {
     const amount = Number(form.amount);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      alert(form.entryType === 'receipt' ? 'Enter Rec. Amt.' : 'Enter Paid Amt.');
-      return;
-    }
     const billAllocations = adjustedBills.map(bill => ({
       ...bill,
       billType: isUnadjRow(bill) ? UNADJ_BILL_TYPE : bill.billType,
@@ -1196,21 +1184,67 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
       adjustDirection: isDeductRow(bill) ? 'deduct' : (bill.adjustDirection || 'add'),
       commissionPercent: form.entryType === 'receipt' ? (Number(commissionPercent) || 0) : (bill.commissionPercent || 0)
     }));
+    const series = normalizeBankCashSeries(form.series || form.transactionType);
+    const firstRealBill = billAllocations.find(bill =>
+      !isDeductRow(bill)
+      && !isNoteRow(bill)
+      && ['order', 'sales_invoice', 'purchase_bill'].includes(String(bill.billType))
+    );
+    const payload = {
+      entryType: bankCashEntryType(series),
+      paymentMode: bankCashPaymentMode(series),
+      transactionType: series,
+      entryDate: form.entryDate ? new Date(form.entryDate).toISOString() : new Date().toISOString(),
+      voucherNumber: form.voucherNumber,
+      companyName: form.companyName,
+      bankName: form.bankName,
+      partyType: form.partyType,
+      partyName: form.partyName,
+      amount,
+      chequeNumber: form.chequeNumber,
+      chequeDate: form.chequeDate ? new Date(form.chequeDate).toISOString() : null,
+      slipNumber: form.slipNumber || slipNumberFromDate(form.entryDate),
+      referenceNumber: form.referenceNumber,
+      remarks: form.remarks,
+      billAllocations,
+      grossAmount: summary.grossAmount,
+      adjustPending: summary.adjustPending,
+      netBillAmount: summary.netBillAmount,
+      adjustAdd: summary.adjustAdd,
+      taxableValuePaidBills: summary.taxableValuePaidBills,
+      linkedType: firstRealBill && ['order', 'sales_invoice', 'purchase_bill'].includes(String(firstRealBill.billType))
+        ? firstRealBill.billType
+        : 'none',
+      linkedId: firstRealBill?.billId || null
+    };
+    return { amount, billAllocations, payload, series };
+  };
 
-    // Part payment path: no bill picks → entire amount becomes Unadjusted Payment (Empire).
-    // Settlement path: bills − unadj/notes must match Rec/Paid Amt.
-    if (billAllocations.length > 0 && summary.netBillAmount - amount > 0.05) {
+  const saveEntry = async (options?: { stay?: boolean }) => {
+    if (!form.partyName.trim()) {
+      alert('A/C Name (party) is required.');
+      return false;
+    }
+    if (!form.bankName.trim()) {
+      alert('Bank / Cash account is required.');
+      return false;
+    }
+    const draft = bankPayload();
+    if (!Number.isFinite(draft.amount) || draft.amount <= 0) {
+      alert(form.entryType === 'receipt' ? 'Enter Rec. Amt.' : 'Enter Paid Amt.');
+      return false;
+    }
+    if (draft.billAllocations.length > 0 && summary.netBillAmount - draft.amount > 0.05) {
       alert(
-        `Bill adjusted (${formatMoney(summary.netBillAmount)}) is more than ${form.entryType === 'receipt' ? 'Rec' : 'Paid'} Amt (${formatMoney(amount)}).\n\n` +
+        `Bill adjusted (${formatMoney(summary.netBillAmount)}) is more than ${form.entryType === 'receipt' ? 'Rec' : 'Paid'} Amt (${formatMoney(draft.amount)}).\n\n` +
         `Either:\n` +
         `• Reduce Adjust on bills, or\n` +
-        `• Type U / J / C / D → pick Unadj, Journal, or a credit/debit note to balance (${formatMoney(summary.netBillAmount - amount)} still needed).`
+        `• Type U / J / C / D → pick Unadj, Journal, or a credit/debit note to balance (${formatMoney(summary.netBillAmount - draft.amount)} still needed).`
       );
       setBillType(UNADJ_PAYMENT_TYPE);
       window.setTimeout(() => focusInputStart(billNoRef.current), 0);
-      return;
+      return false;
     }
-
     const seriesForWarn = normalizeBankCashSeries(form.series || form.transactionType);
     if (
       !editingId
@@ -1219,60 +1253,46 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
       && String(form.voucherNumber || '').trim()
       && String(form.voucherNumber).trim() !== allocatedVoucher
     ) {
-      if (!confirm(`Voucher no. was changed from ${allocatedVoucher} to ${form.voucherNumber}. Continue?`)) return;
+      if (!confirm(`Voucher no. was changed from ${allocatedVoucher} to ${form.voucherNumber}. Continue?`)) return false;
     }
-
     setSaving(true);
     setError('');
     try {
-      const series = normalizeBankCashSeries(form.series || form.transactionType);
-      const firstRealBill = billAllocations.find(bill =>
-        !isDeductRow(bill)
-        && !isNoteRow(bill)
-        && ['order', 'sales_invoice', 'purchase_bill'].includes(String(bill.billType))
-      );
-      const payload = {
-        entryType: bankCashEntryType(series),
-        paymentMode: bankCashPaymentMode(series),
-        transactionType: series,
-        entryDate: form.entryDate ? new Date(form.entryDate).toISOString() : new Date().toISOString(),
-        voucherNumber: form.voucherNumber,
-        companyName: form.companyName,
-        bankName: form.bankName,
-        partyType: form.partyType,
-        partyName: form.partyName,
-        amount,
-        chequeNumber: form.chequeNumber,
-        chequeDate: form.chequeDate ? new Date(form.chequeDate).toISOString() : null,
-        slipNumber: form.slipNumber || slipNumberFromDate(form.entryDate),
-        referenceNumber: form.referenceNumber,
-        remarks: form.remarks,
-        billAllocations,
-        grossAmount: summary.grossAmount,
-        adjustPending: summary.adjustPending,
-        netBillAmount: summary.netBillAmount,
-        adjustAdd: summary.adjustAdd,
-        taxableValuePaidBills: summary.taxableValuePaidBills,
-        linkedType: firstRealBill && ['order', 'sales_invoice', 'purchase_bill'].includes(String(firstRealBill.billType))
-          ? firstRealBill.billType
-          : 'none',
-        linkedId: firstRealBill?.billId || null
-      };
       const savedSeries = seriesRef.current || form.series;
       const savedNo = form.voucherNumber;
-      if (editingId) {
-        await bankEntriesApi.update(editingId, payload as any);
+      let id = editingId;
+      if (id) {
+        await bankEntriesApi.update(id, draft.payload as any);
       } else {
-        await bankEntriesApi.create(payload as any);
+        const created = await bankEntriesApi.create(draft.payload as any);
+        id = created.entry.id;
+      }
+      if (options?.stay && id) {
+        setEditingId(id);
+        editingIdRef.current = id;
+        setNotice(`${savedSeries} ${savedNo} saved.`);
+        return true;
       }
       await beginNextEntry({ keepParty: true });
       setNotice(`${savedSeries} ${savedNo} saved.`);
       await loadEntries();
+      return true;
     } catch (err: any) {
       setError(err.message || 'Could not save bank entry.');
+      return false;
     } finally {
       setSaving(false);
     }
+  };
+
+  const pasteCopiedEntry = async (snapshot: unknown) => {
+    const body = snapshot as Record<string, any>;
+    const next = await bankEntriesApi.getNextVoucher(body.transactionType);
+    const created = await bankEntriesApi.create({
+      ...body,
+      voucherNumber: next.voucherNumber
+    } as any);
+    window.location.href = `/erp/bank?edit=${created.entry.id}`;
   };
 
   const deleteEntry = async (entry: BankEntry) => {
@@ -1356,7 +1376,30 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
         {notice && <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">{notice}</div>}
 
         {viewMode === 'entry' ? (
-          <ErpFormShell onSave={saveEntry} saving={saving} className="space-y-4">
+          <ErpFormShell
+            onSave={() => { void saveEntry(); }}
+            saving={saving}
+            className="space-y-4"
+            entryCopy={{
+              key: normalizeBankCashSeries(form.series || form.transactionType),
+              label: `${normalizeBankCashSeries(form.series || form.transactionType)} ${form.voucherNumber || ''}`.trim(),
+              saved: Boolean(editingId),
+              canCopy: () => Boolean(form.partyName.trim() && form.bankName.trim() && Number(form.amount) > 0),
+              capture: () => {
+                const payload = bankPayload().payload;
+                return {
+                  ...payload,
+                  billAllocations: (payload.billAllocations || []).map(bill => {
+                    const { id, ...rest } = bill as Record<string, unknown> & { id?: string };
+                    return rest;
+                  })
+                };
+              },
+              save: () => saveEntry({ stay: true }),
+              paste: pasteCopiedEntry,
+              onError: message => setError(message)
+            }}
+          >
             {/* Header — Empire order */}
             <section className="rounded-3xl border border-gray-100 bg-white p-5 shadow-sm">
               <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-6">

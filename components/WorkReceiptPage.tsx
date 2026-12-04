@@ -18,6 +18,7 @@ import { PhotoPartyDetails, matchPhotoParty, photoPartyDetails, photoPartyState 
 import { ErpTopMenu } from './ErpTopMenu';
 import { MasterNameInput } from './MasterNameInput';
 import { partyDhara } from '../utils/partyBillingTerms';
+import { copyLines, omitCopyFields } from '../hooks/useEntryCopyPaste';
 import { roundRupee } from '../utils/rupeeRound';
 import { focusAdjacentField } from '../hooks/useErpFormKeyboard';
 import { useVoucherJump } from '../hooks/useVoucherJump';
@@ -1098,23 +1099,39 @@ export const WorkReceiptPage: React.FC<Props> = ({ onBack, erpSession }) => {
     taxableAmount
   });
 
-  const handleSave = async () => {
+  const heldId = useRef(editId || '');
+
+  const handleSave = async (options?: { stay?: boolean }) => {
+    if (!partyName.trim()) {
+      setError('Party is required.');
+      return false;
+    }
+    if (!parties.some(p => p.name.toLowerCase() === partyName.trim().toLowerCase()) && !allowUnknownParty) {
+      promptIfNewParty(partyName);
+      return false;
+    }
+    if (!lines.length) {
+      setError('Add received lines.');
+      return false;
+    }
     setSaving(true);
     setError('');
     setSuccess('');
     try {
-      if (!partyName.trim()) throw new Error('Party is required.');
-      if (!parties.some(p => p.name.toLowerCase() === partyName.trim().toLowerCase()) && !allowUnknownParty) {
-        promptIfNewParty(partyName);
-        return;
-      }
-      if (!lines.length) throw new Error('Add received lines.');
-      if (isEditMode && editId) {
-        await workReceiptsApi.update(editId, buildPayload());
+      const payload = buildPayload();
+      const id = (isEditMode && editId) || heldId.current;
+      if (id) {
+        await workReceiptsApi.update(id, payload);
         setSuccess('Work receipt updated. Ledger reflects EMB JOB CHARGES.');
+        if (options?.stay) heldId.current = id;
       } else {
-        await workReceiptsApi.create(buildPayload());
+        const created = await workReceiptsApi.create(payload);
         setSuccess('Work receipt saved. Ledger posted as EMB JOB CHARGES.');
+        if (options?.stay) {
+          heldId.current = created.entry.id;
+          setEditId(created.entry.id);
+          return true;
+        }
         rememberEntryType('work-receipt', transactionType);
         const meta = await workReceiptsApi.getMeta();
         const seriesNext = meta.nextByType || {};
@@ -1139,11 +1156,22 @@ export const WorkReceiptPage: React.FC<Props> = ({ onBack, erpSession }) => {
         setTaxableAmount(0);
         setNetAfterTds(0);
       }
+      return true;
     } catch (err: any) {
       setError(err.message || 'Could not save work receipt.');
+      return false;
     } finally {
       setSaving(false);
     }
+  };
+
+  const pasteCopiedEntry = async (snapshot: unknown) => {
+    const body = omitCopyFields(snapshot as Record<string, unknown>, ['voucherNo']);
+    const created = await workReceiptsApi.create({
+      ...body,
+      lineItems: copyLines((body as { lineItems?: Record<string, any>[] }).lineItems)
+    });
+    window.location.href = `/erp/work-receipt?edit=${created.entry.id}`;
   };
 
   const deleteDocument = async () => {
@@ -1184,7 +1212,23 @@ export const WorkReceiptPage: React.FC<Props> = ({ onBack, erpSession }) => {
         {error && <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{error}</div>}
         {success && <div className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-700">{success}</div>}
 
-        <ErpFormShell onSave={() => void handleSave()} saving={saving}>
+        <ErpFormShell
+          onSave={() => void handleSave()}
+          saving={saving}
+          entryCopy={{
+            key: transactionType,
+            label: `${transactionType} ${voucherNo || ''}`.trim(),
+            saved: Boolean(editId || heldId.current),
+            canCopy: () => Boolean(partyName.trim() && lines.some(line => toNum(line.pcs) > 0 || toNum(line.amount) > 0 || toNum(line.mtsQty) > 0)),
+            capture: () => {
+              const payload = buildPayload();
+              return { ...payload, lineItems: copyLines(payload.lineItems) };
+            },
+            save: () => handleSave({ stay: true }),
+            paste: pasteCopiedEntry,
+            onError: message => setError(message)
+          }}
+        >
           <section className="rounded-2xl border border-fuchsia-200 bg-fuchsia-50/40 p-4 shadow-sm">
             <div className="mb-3 flex items-center justify-between">
               <h1 className="text-lg font-black uppercase tracking-wide text-gray-900">

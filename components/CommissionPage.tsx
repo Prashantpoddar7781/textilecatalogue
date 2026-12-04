@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { CommissionBill, CommissionSourceRow, commissionsApi, invoicesApi, partiesApi } from '../services/api';
 import { AccountParty, ErpSession } from '../types';
 import { postingSaleOrPurchaseAccount } from '../constants/erpTransactionPostingRules';
 import { DeleteEntryButton } from './DeleteEntryButton';
+import { ErpFormShell } from './ErpFormShell';
 import { ErpPageBack } from './ErpPageBack';
 import { ErpTopMenu } from './ErpTopMenu';
 
@@ -118,36 +119,49 @@ export const CommissionPage: React.FC<Props> = ({ onBack, erpSession }) => {
     setPickerOpen(false);
   };
 
-  const save = async () => {
+  const heldId = useRef(editId || '');
+
+  const commissionBody = () => ({
+    partyName: partyName.trim(),
+    billDate,
+    purchaseAccount,
+    grossAmount: grossAmount,
+    tdsPercent: Number(tdsPercent) || 0,
+    remarks,
+    sources
+  });
+
+  const save = async (options?: { stay?: boolean }) => {
     if (!partyName.trim()) {
       setError('Party name is required.');
-      return;
+      return false;
     }
     setSaving(true);
     setError('');
     try {
-      const body = {
-        partyName: partyName.trim(),
-        billDate,
-        purchaseAccount,
-        grossAmount: grossAmount,
-        tdsPercent: Number(tdsPercent) || 0,
-        remarks,
-        sources
-      };
-      const result = editId
-        ? await commissionsApi.update(editId, body)
-        : await commissionsApi.create(body);
+      const id = editId || heldId.current;
+      const result = id
+        ? await commissionsApi.update(id, commissionBody())
+        : await commissionsApi.create(commissionBody());
       const bill: CommissionBill = result.bill;
       setSavedNo(bill.billNumber || '');
-      if (!editId && bill.id) {
+      if (!id && bill.id) {
+        heldId.current = bill.id;
         window.history.replaceState(null, '', `/erp/commission?edit=${bill.id}`);
       }
+      if (options?.stay) return true;
+      return true;
     } catch (err: any) {
       setError(err?.message || 'Could not save the commission bill');
+      return false;
     } finally {
       setSaving(false);
     }
+  };
+
+  const pasteCopiedEntry = async (snapshot: unknown) => {
+    const result = await commissionsApi.create(snapshot as Record<string, unknown>);
+    window.location.href = `/erp/commission?edit=${result.bill.id}`;
   };
 
   const deleteDocument = async () => {
@@ -173,6 +187,20 @@ export const CommissionPage: React.FC<Props> = ({ onBack, erpSession }) => {
           </div>
         </div>
         {error && <p className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">{error}</p>}
+        <ErpFormShell
+          onSave={() => { void save(); }}
+          saving={saving}
+          entryCopy={{
+            key: SERIES,
+            label: `${SERIES} ${savedNo || ''}`.trim(),
+            saved: Boolean(editId || heldId.current),
+            canCopy: () => Boolean(partyName.trim() && grossAmount > 0),
+            capture: () => commissionBody(),
+            save: () => save({ stay: true }),
+            paste: pasteCopiedEntry,
+            onError: message => setError(message)
+          }}
+        >
         <div className="grid gap-3 rounded-2xl bg-white p-4 shadow-sm md:grid-cols-3">
           <label>
             <span className={labelText}>Date</span>
@@ -238,6 +266,7 @@ export const CommissionPage: React.FC<Props> = ({ onBack, erpSession }) => {
             </button>
           </div>
         </div>
+        </ErpFormShell>
       </div>
 
       {pickerOpen && (
