@@ -3,7 +3,6 @@ import { PrismaClient } from '@prisma/client';
 import { authenticateToken } from '../middleware/auth.js';
 import { requireActiveSubscription } from '../middleware/subscription.js';
 import { getItcEligibility } from '../constants/erpTransactionPostingRules.js';
-import { isExpensePurchaseType } from '../constants/erpTransactionTypes.js';
 import { isPurchaseReturn } from '../utils/erpLineItems.js';
 import { roundMoney, roundRupee, roundTdsRupee } from '../utils/orderBilling.js';
 
@@ -38,11 +37,17 @@ function monthWindow(month) {
   return { start, end, fyStart: `${fyYear}-04-01` };
 }
 
+/**
+ * 194Q is every purchase of goods. Finish, grey, general goods, capital goods,
+ * packing, box and value addition are in. Job work, services and commission stay out.
+ * The master’s ITC column is Input Goods or Capital Goods. A blank ITC on an
+ * inward invoice (BOX PURCHASES) is still goods.
+ */
 function isGoodsPurchase(transactionType) {
   const name = String(transactionType || '').trim().toUpperCase();
   if (!name) return false;
+  if (name.includes('SALES')) return false;
   if (name.includes('JOB') || name.includes('WORK') || name.includes('SERVICE') || name.includes('COMMISSION')) return false;
-  if (isExpensePurchaseType(name)) return false;
   const itc = getItcEligibility(name);
   return itc === 'Input Goods' || itc === 'Capital Goods';
 }
