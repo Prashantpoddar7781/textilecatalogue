@@ -12,7 +12,15 @@ function distance(a: string, b: string) {
   return rows[a.length][b.length];
 }
 
-/** Party search. "firoz ahmend" still finds "FIROZ AHMED". */
+function tokenMatchesPart(token: string, part: string) {
+  if (part.startsWith(token)) return true;
+  if (token.length < 3 || part.length < 3) return false;
+  if (part.includes(token) || token.includes(part) || token.startsWith(part)) return true;
+  const limit = Math.min(token.length, part.length) >= 5 ? 2 : 1;
+  return distance(token, part) <= limit;
+}
+
+/** Party search. "firoz ahmend" still finds "FIROZ AHMED". A one-letter initial does not match every name. */
 export function partyNameMatches(query: string, name: string) {
   const q = norm(query);
   const n = norm(name);
@@ -20,10 +28,7 @@ export function partyNameMatches(query: string, name: string) {
   if (n.includes(q)) return true;
   const qTokens = q.split(' ').filter(Boolean);
   const nTokens = n.split(' ').filter(Boolean);
-  return qTokens.every(token => nTokens.some(part => {
-    if (token.length >= 3 && (part.includes(token) || token.includes(part))) return true;
-    if (part.startsWith(token) || token.startsWith(part)) return true;
-    const limit = Math.min(token.length, part.length) >= 5 ? 2 : 1;
-    return distance(token, part) <= limit;
-  }));
+  const initials = nTokens.filter(part => part.length === 1).join('');
+  if (initials.length >= 2 && initials.startsWith(q.replace(/ /g, ''))) return true;
+  return qTokens.every(token => nTokens.some(part => tokenMatchesPart(token, part)));
 }

@@ -45,6 +45,35 @@ export function partyAccountOptions(rows: AccountOption[]) {
   return Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** Names that start with the typed letters come first, then a later word, then the name, then broker, type or address. */
+export function accountMatchRank(query: string, row: AccountOption) {
+  const q = query.trim().toLowerCase();
+  const name = row.name.trim().toLowerCase();
+  if (!q || name.startsWith(q)) return 0;
+  const words = name.split(/[^a-z0-9]+/).filter(Boolean);
+  if (words.some(word => word.startsWith(q))) return 1;
+  if (name.includes(q)) return 2;
+  return 3;
+}
+
+export function filterAccountOptions(
+  options: AccountOption[],
+  query: string,
+  matchName?: (query: string, name: string) => boolean
+) {
+  const text = query.trim();
+  if (!text) return options;
+  const q = text.toLowerCase();
+  return options
+    .filter(row => {
+      if (matchName ? matchName(text, row.name) : row.name.toLowerCase().includes(q)) return true;
+      return (row.accountType || '').toLowerCase().includes(q)
+        || (row.brokerName || '').toLowerCase().includes(q)
+        || accountAddress(row).toLowerCase().includes(q);
+    })
+    .sort((a, b) => accountMatchRank(text, a) - accountMatchRank(text, b) || a.name.localeCompare(b.name));
+}
+
 /** Names that are not on the party master still appear, with blank type, broker and address. */
 export function accountOptionsFromNames(names: string[], parties: AccountOption[]) {
   const byName = new Map(partyAccountOptions(parties).map(row => [row.name.toLowerCase(), row]));
@@ -98,17 +127,10 @@ export const AccountNameField: React.FC<Props> = ({
   const [box, setBox] = useState<ReturnType<typeof placeFloatingMenu>>(null);
 
   const options = useMemo(() => partyAccountOptions(source), [source]);
-  const shown = useMemo(() => {
-    const query = narrow ? value.trim() : '';
-    if (!query) return options;
-    const q = query.toLowerCase();
-    return options.filter(row => {
-      if (matchName ? matchName(query, row.name) : row.name.toLowerCase().includes(q)) return true;
-      return (row.accountType || '').toLowerCase().includes(q)
-        || (row.brokerName || '').toLowerCase().includes(q)
-        || accountAddress(row).toLowerCase().includes(q);
-    });
-  }, [matchName, narrow, options, value]);
+  const shown = useMemo(
+    () => filterAccountOptions(options, narrow ? value : '', matchName),
+    [matchName, narrow, options, value]
+  );
 
   const place = () => setBox(placeFloatingMenu(inputRef.current, 720, 280));
 
@@ -127,7 +149,7 @@ export const AccountNameField: React.FC<Props> = ({
   useEffect(() => {
     if (!open) return;
     scrollActiveOption(listRef.current, highlight);
-  }, [open, highlight]);
+  }, [open, highlight, shown]);
 
   const choose = (row: AccountOption) => {
     skipBlur.current = true;
