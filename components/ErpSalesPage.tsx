@@ -949,7 +949,6 @@ export const ErpSalesPage: React.FC<Props> = ({ onBack, erpSession }) => {
   const chooseCustomer = (id: string) => {
     const customer = customers.find(row => row.id === id);
     if (!customer) return;
-    const partyChanged = customer.organizationName.trim().toLowerCase() !== partyName.trim().toLowerCase();
     const auto = gstTypeFromGstin(customer.gstNumber, businessState);
     salesGstMode = gstModeFromType(auto);
     setGstTouched(false);
@@ -970,7 +969,6 @@ export const ErpSalesPage: React.FC<Props> = ({ onBack, erpSession }) => {
     } else {
       setLineItems(prev => prev.map(line => calcLine(line, businessState, customer.state || '')));
     }
-    if (partyChanged && !isSalesOrder) clearLinkedOrder();
   };
 
   const applyPartyByName = (name: string) => {
@@ -995,12 +993,7 @@ export const ErpSalesPage: React.FC<Props> = ({ onBack, erpSession }) => {
       chooseCustomer(customer.id);
       return;
     }
-    if (!isSalesOrder && trimmed.toLowerCase() !== partyName.trim().toLowerCase()) {
-      setCustomerId('');
-      clearLinkedOrder();
-    } else {
-      setCustomerId('');
-    }
+    setCustomerId('');
     setPendingNewParty(trimmed);
     setShowAddConfirm(true);
   };
@@ -1722,11 +1715,7 @@ export const ErpSalesPage: React.FC<Props> = ({ onBack, erpSession }) => {
                   onChange={next => {
                     const changed = next.trim().toLowerCase() !== partyName.trim().toLowerCase();
                     setPartyName(next);
-                    if (!isSalesOrder && changed) {
-                      setCustomerId('');
-                      clearLinkedOrder();
-                    }
-                    if (!next.trim()) setCustomerId('');
+                    if (changed || !next.trim()) setCustomerId('');
                   }}
                   onBlur={applyPartyByName}
                 />
