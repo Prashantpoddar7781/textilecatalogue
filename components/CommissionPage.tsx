@@ -3,6 +3,7 @@ import { Loader2 } from 'lucide-react';
 import { CommissionBill, CommissionSourceRow, commissionsApi, invoicesApi, partiesApi } from '../services/api';
 import { AccountParty, ErpSession } from '../types';
 import { postingSaleOrPurchaseAccount } from '../constants/erpTransactionPostingRules';
+import { AccountNameField, partyAccountOptions } from './AccountNameField';
 import { DeleteEntryButton } from './DeleteEntryButton';
 import { ErpFormShell } from './ErpFormShell';
 import { ErpPageBack } from './ErpPageBack';
@@ -81,10 +82,6 @@ export const CommissionPage: React.FC<Props> = ({ onBack, erpSession }) => {
   const roundOff = roundMoney(invoiceValue - exactInvoice);
   const tdsAmount = roundRupee(grossAmount * (Number(tdsPercent) || 0) / 100);
   const netPayable = invoiceValue - tdsAmount;
-
-  const brokerOptions = parties
-    .filter(row => isBroker(row.accountType) || row.role === 'supplier')
-    .map(row => row.name);
 
   const openPicker = async () => {
     if (!partyName.trim()) {
@@ -208,10 +205,13 @@ export const CommissionPage: React.FC<Props> = ({ onBack, erpSession }) => {
           </label>
           <label className="md:col-span-2">
             <span className={labelText}>Party name</span>
-            <input className={inputClass} list="commission-parties" value={partyName} onChange={e => setPartyName(e.target.value)} placeholder="Broker" />
-            <datalist id="commission-parties">
-              {brokerOptions.map(name => <option key={name} value={name} />)}
-            </datalist>
+            <AccountNameField
+              className={inputClass}
+              value={partyName}
+              options={partyAccountOptions(parties.filter(row => isBroker(row.accountType) || row.role === 'supplier'))}
+              onChange={setPartyName}
+              placeholder="Broker"
+            />
           </label>
           <label className="md:col-span-2">
             <span className={labelText}>Pur A/C</span>

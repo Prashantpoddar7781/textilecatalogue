@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Edit3, Loader2, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { bankEntriesApi, commissionsApi, partiesApi, vouchersApi } from '../services/api';
 import { focusAdjacentField, getNavigableFields } from '../hooks/useErpFormKeyboard';
@@ -29,7 +30,9 @@ import {
   UNADJ_PAYMENT_TYPE
 } from '../constants/bankCashSeries';
 import { parseNoteType } from '../constants/creditDebitNoteTypes';
+import { AccountNameField, accountOptionsFromNames } from './AccountNameField';
 import { AccountsInformationDialog } from './AccountsInformationDialog';
+import { placeFloatingMenu, scrollActiveOption } from '../utils/scrollActiveOption';
 import { openChequePrint } from '../utils/stationeryPrint';
 import { ErpFormShell, useErpFormActions } from './ErpFormShell';
 import { ErpPageBack } from './ErpPageBack';
@@ -237,6 +240,10 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
   const voucherRef = useRef<HTMLInputElement>(null);
   const billTypeRef = useRef<HTMLInputElement>(null);
   const billNoRef = useRef<HTMLInputElement>(null);
+  const billListRef = useRef<HTMLDivElement>(null);
+  const billTypeListRef = useRef<HTMLDivElement>(null);
+  const [billBox, setBillBox] = useState<ReturnType<typeof placeFloatingMenu>>(null);
+  const [typeBox, setTypeBox] = useState<ReturnType<typeof placeFloatingMenu>>(null);
   const billListChosen = useRef(false);
 
   const focusInputStart = (el: HTMLInputElement | null) => {
@@ -511,6 +518,19 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
     return Array.from(names).sort((a, b) => a.localeCompare(b));
   }, [accountParties, completedParties, purchaseParties]);
 
+  const accountChoices = useMemo(
+    () => accountOptionsFromNames(partyOptions, accountParties),
+    [partyOptions, accountParties]
+  );
+
+  const bankChoices = useMemo(() => {
+    const named = accountOptionsFromNames(bankAccounts.map(account => account.name), accountParties);
+    return named.map(row => {
+      const account = bankAccounts.find(item => item.name.trim().toLowerCase() === row.name.toLowerCase());
+      return account?.accountType && !row.accountType ? { ...row, accountType: account.accountType } : row;
+    });
+  }, [bankAccounts, accountParties]);
+
   const partyTypeForName = (name: string, entryType?: string) => {
     const key = name.trim().toLowerCase();
     const matches = accountParties.filter(row => row.name.trim().toLowerCase() === key);
@@ -734,6 +754,40 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
   useEffect(() => {
     setBillTypeHighlight(0);
   }, [billTypeMatches]);
+
+  useEffect(() => {
+    if (!billPickerOpen) return;
+    const update = () => setBillBox(placeFloatingMenu(billNoRef.current, 576, 256));
+    update();
+    window.addEventListener('scroll', update, true);
+    window.addEventListener('resize', update);
+    return () => {
+      window.removeEventListener('scroll', update, true);
+      window.removeEventListener('resize', update);
+    };
+  }, [billPickerOpen]);
+
+  useEffect(() => {
+    if (!billTypePickerOpen) return;
+    const update = () => setTypeBox(placeFloatingMenu(billTypeRef.current, 280, 208));
+    update();
+    window.addEventListener('scroll', update, true);
+    window.addEventListener('resize', update);
+    return () => {
+      window.removeEventListener('scroll', update, true);
+      window.removeEventListener('resize', update);
+    };
+  }, [billTypePickerOpen]);
+
+  useEffect(() => {
+    if (!billPickerOpen) return;
+    scrollActiveOption(billListRef.current, billHighlight);
+  }, [billPickerOpen, billHighlight, billBox, quickBillMatches]);
+
+  useEffect(() => {
+    if (!billTypePickerOpen) return;
+    scrollActiveOption(billTypeListRef.current, billTypeHighlight);
+  }, [billTypePickerOpen, billTypeHighlight, typeBox, billTypeMatches]);
 
   /**
    * Empire allocation against Rec/Paid Amt:
@@ -1449,32 +1503,24 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                       Bal. {partyBalance == null ? '…' : formatPartyBalance(partyBalance, form.partyType)}
                     </span>
                   </label>
-                  <div>
-                    <input
-                      className={inputClass}
-                      list="bank-party-options"
-                      placeholder="Type party name"
-                      value={form.partyName}
-                      onChange={e => {
-                        const value = e.target.value;
-                        setAllowOverAllocation(false);
-                        const match = accountParties.find(party => party.name.trim().toLowerCase() === value.trim().toLowerCase());
-                        const broker = Boolean(match && /broker|brok/i.test(match.accountType || ''));
-                        const partyType = partyTypeForName(value, form.entryType) || (broker ? 'supplier' : form.partyType);
-                        if (broker && form.entryType === 'payment') {
-                          setBillType('PURCHASE (COMM)');
-                          setForm(f => ({ ...f, partyName: match?.name || value, partyType: 'supplier' }));
-                          return;
-                        }
-                        setForm(f => ({ ...f, partyName: value, partyType }));
-                      }}
-                    />
-                  </div>
-                  <datalist id="bank-party-options">
-                    {partyOptions.map(name => (
-                      <option key={name} value={name} />
-                    ))}
-                  </datalist>
+                  <AccountNameField
+                    className={inputClass}
+                    placeholder="Type party name"
+                    value={form.partyName}
+                    options={accountChoices}
+                    onChange={value => {
+                      setAllowOverAllocation(false);
+                      const match = accountParties.find(party => party.name.trim().toLowerCase() === value.trim().toLowerCase());
+                      const broker = Boolean(match && /broker|brok/i.test(match.accountType || ''));
+                      const partyType = partyTypeForName(value, form.entryType) || (broker ? 'supplier' : form.partyType);
+                      if (broker && form.entryType === 'payment') {
+                        setBillType('PURCHASE (COMM)');
+                        setForm(f => ({ ...f, partyName: match?.name || value, partyType: 'supplier' }));
+                        return;
+                      }
+                      setForm(f => ({ ...f, partyName: value, partyType }));
+                    }}
+                  />
                 </div>
                 <div className={form.entryType === 'receipt' ? '' : 'xl:col-span-2'}>
                   <label className={labelClass}>{form.entryType === 'receipt' ? 'Rec. Amt.' : 'Paid Amt.'}</label>
@@ -1515,13 +1561,13 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                     </span>
                   </label>
                   <div className="flex gap-2">
-                    <input
+                    <AccountNameField
                       className={inputClass}
-                      list="bank-account-options"
                       placeholder={form.paymentMode === 'cash' ? 'CASH A/C' : 'IDBI BANK'}
                       value={form.bankName}
+                      options={bankChoices}
                       disabled={form.paymentMode === 'cash'}
-                      onChange={e => setForm(f => ({ ...f, bankName: e.target.value }))}
+                      onChange={value => setForm(f => ({ ...f, bankName: value }))}
                     />
                     {form.paymentMode === 'bank' && (
                       <button
@@ -1538,11 +1584,6 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                       </button>
                     )}
                   </div>
-                  <datalist id="bank-account-options">
-                    {bankAccounts.map(account => (
-                      <option key={account.name} value={account.name} />
-                    ))}
-                  </datalist>
                 </div>
 
                 <div className="xl:col-span-2">
@@ -1750,12 +1791,17 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                             Type a letter — U Unadj, J journal, C credit note, D debit note, S sales, P purchase
                           </div>
                         )}
-                        {billTypePickerOpen && billTypeMatches.length > 0 && (
-                          <div className="absolute z-50 mt-1 max-h-52 w-64 overflow-y-auto rounded-xl border bg-white shadow-lg">
+                        {billTypePickerOpen && billTypeMatches.length > 0 && typeBox && createPortal(
+                          <div
+                            ref={billTypeListRef}
+                            className="fixed z-[80] overflow-y-auto rounded-xl border bg-white shadow-lg"
+                            style={{ top: typeBox.top, left: typeBox.left, width: typeBox.width, maxHeight: typeBox.maxHeight }}
+                          >
                             {billTypeMatches.map((type, index) => (
                               <button
                                 key={type}
                                 type="button"
+                                data-option-index={index}
                                 data-erp-skip-nav
                                 className={`flex w-full px-3 py-2 text-left text-xs font-bold hover:bg-indigo-50 ${
                                   index === billTypeHighlight
@@ -1766,11 +1812,13 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                                   ev.preventDefault();
                                   commitBillType(type);
                                 }}
+                                onMouseEnter={() => setBillTypeHighlight(index)}
                               >
                                 {type}
                               </button>
                             ))}
-                          </div>
+                          </div>,
+                          document.body
                         )}
                       </td>
                       <td className="relative px-2 py-2">
@@ -1807,7 +1855,7 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                             if (!form.partyName.trim() || !quickBillMatches.length) return;
                             billListChosen.current = true;
                             setBillPickerOpen(true);
-                            setBillHighlight(i => Math.min((i < 0 ? 0 : i) + 1, quickBillMatches.length - 1));
+                            setBillHighlight(i => (i < 0 ? 0 : Math.min(i + 1, quickBillMatches.length - 1)));
                           }}
                           onPick={() => {
                             const typed = quickBillNo.trim();
@@ -1819,8 +1867,12 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                             return true;
                           }}
                         />
-                        {billPickerOpen && form.partyName.trim() && (
-                          <div className="absolute z-50 mt-1 max-h-64 w-[36rem] overflow-y-auto rounded-xl border bg-white shadow-lg">
+                        {billPickerOpen && form.partyName.trim() && billBox && createPortal(
+                          <div
+                            ref={billListRef}
+                            className="fixed z-[80] overflow-y-auto rounded-xl border bg-white shadow-lg"
+                            style={{ top: billBox.top, left: billBox.left, width: billBox.width, maxHeight: billBox.maxHeight }}
+                          >
                             {loadingBills ? (
                               <div className="px-3 py-3 text-xs text-gray-500">Loading…</div>
                             ) : quickBillMatches.length === 0 ? (
@@ -1829,7 +1881,7 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                               </div>
                             ) : (
                               <table className="w-full text-left text-xs">
-                                <thead className="bg-slate-50 text-[10px] uppercase text-gray-500">
+                                <thead className="sticky top-0 bg-slate-50 text-[10px] uppercase text-gray-500">
                                   <tr>
                                     <th className="px-2 py-1">Bill</th>
                                     <th className="px-2 py-1">Date</th>
@@ -1838,10 +1890,12 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                                   </tr>
                                 </thead>
                                 <tbody>
-                                  {quickBillMatches.slice(0, 40).map((bill, index) => (
+                                  {quickBillMatches.map((bill, index) => (
                                     <tr
                                       key={bill.billId}
+                                      data-option-index={index}
                                       className={index === billHighlight ? 'bg-indigo-100' : 'hover:bg-indigo-50'}
+                                      onMouseEnter={() => setBillHighlight(index)}
                                     >
                                       <td colSpan={4} className="p-0">
                                         <button
@@ -1864,7 +1918,8 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                                 </tbody>
                               </table>
                             )}
-                          </div>
+                          </div>,
+                          document.body
                         )}
                       </td>
                       <td colSpan={8} />

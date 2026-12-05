@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Building2, Loader2, RefreshCw, Search, X } from 'lucide-react';
-import { ledgerApi } from '../services/api';
-import { AccountLedgerEntry, AccountLedgerParty, ErpSession, LedgerEntryDetail } from '../types';
+import { ledgerApi, partiesApi } from '../services/api';
+import { AccountLedgerEntry, AccountLedgerParty, AccountParty, ErpSession, LedgerEntryDetail } from '../types';
+import { scrollActiveOption } from '../utils/scrollActiveOption';
 import { InterestReport } from '../utils/interestCalculation';
 import { ErpPageBack } from './ErpPageBack';
 import { ErpTopMenu } from './ErpTopMenu';
@@ -101,6 +102,8 @@ export const AccountLedgerPage: React.FC<Props> = ({ onBack, erpSession, initial
   const [loading, setLoading] = useState(false);
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [query, setQuery] = useState(opened.q || opened.party);
+  const [accounts, setAccounts] = useState<AccountParty[]>([]);
+  const accountListRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState('');
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [interestReport, setInterestReport] = useState<InterestReport | null>(null);
@@ -179,8 +182,18 @@ export const AccountLedgerPage: React.FC<Props> = ({ onBack, erpSession, initial
 
   useEffect(() => {
     void loadParties();
+    partiesApi.list().then(result => setAccounts(result.parties || [])).catch(() => undefined);
     if (embedded && !opened.party) searchRef.current?.focus();
   }, []);
+
+  const accountByName = useMemo(() => {
+    const map = new Map<string, AccountParty>();
+    for (const row of accounts) {
+      const key = row.name.trim().toLowerCase();
+      if (key) map.set(key, row);
+    }
+    return map;
+  }, [accounts]);
 
   useEffect(() => {
     void loadLedger();
@@ -201,6 +214,11 @@ export const AccountLedgerPage: React.FC<Props> = ({ onBack, erpSession, initial
       ...list.filter(party => party.partyType !== 'company')
     ];
   }, [parties, query]);
+
+  useEffect(() => {
+    const index = filteredParties.findIndex(party => partyKey(party) === selectedKey);
+    scrollActiveOption(accountListRef.current, index);
+  }, [selectedKey, filteredParties]);
 
   useEffect(() => {
     if (embedded || !selectedParty?.partyName) return;
@@ -278,9 +296,19 @@ export const AccountLedgerPage: React.FC<Props> = ({ onBack, erpSession, initial
                 placeholder="Search account / GST / mobile"
                 value={query}
                 onChange={e => setQuery(e.target.value)}
+                onKeyDown={event => {
+                  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+                  event.preventDefault();
+                  const index = filteredParties.findIndex(party => partyKey(party) === selectedKey);
+                  const nextIndex = event.key === 'ArrowDown'
+                    ? Math.min(filteredParties.length - 1, index < 0 ? 0 : index + 1)
+                    : Math.max(0, index <= 0 ? 0 : index - 1);
+                  const next = filteredParties[nextIndex];
+                  if (next) setSelectedKey(partyKey(next));
+                }}
               />
             </div>
-            <div className="mt-4 max-h-[70vh] space-y-2 overflow-y-auto">
+            <div ref={accountListRef} className="mt-4 max-h-[70vh] space-y-2 overflow-y-auto">
               {loading ? (
                 <div className="flex items-center justify-center py-10 text-sm text-gray-500">
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -290,14 +318,18 @@ export const AccountLedgerPage: React.FC<Props> = ({ onBack, erpSession, initial
                 <p className="py-10 text-center text-sm text-gray-400">
                   No accounts yet. Add sales, purchases, mill or work entries first.
                 </p>
-              ) : filteredParties.map(party => {
+              ) : filteredParties.map((party, index) => {
                 const key = partyKey(party);
                 const selected = selectedKey === key;
                 const isCompany = party.partyType === 'company';
+                const detail = accountByName.get(party.partyName.trim().toLowerCase());
+                const broker = detail?.brokerName || detail?.agentName || '';
+                const address = [detail?.address, detail?.city].filter(Boolean).join(', ');
                 return (
                   <button
                     key={key}
                     type="button"
+                    data-option-index={index}
                     onClick={() => setSelectedKey(key)}
                     className={`w-full rounded-2xl border p-3 text-left ${
                       selected
@@ -311,9 +343,17 @@ export const AccountLedgerPage: React.FC<Props> = ({ onBack, erpSession, initial
                     </p>
                     {isCompany ? (
                       <p className="text-[11px] font-bold uppercase tracking-wide text-indigo-600">Your company</p>
-                    ) : party.gstNumber ? (
-                      <p className="text-xs text-gray-500">{party.gstNumber}</p>
-                    ) : null}
+                    ) : (
+                      <>
+                        {(detail?.accountType || broker) && (
+                          <p className="truncate text-[11px] font-semibold text-slate-600">
+                            {[detail?.accountType, broker].filter(Boolean).join(' · ')}
+                          </p>
+                        )}
+                        {address && <p className="truncate text-[11px] text-slate-500">{address}</p>}
+                        {party.gstNumber && <p className="text-xs text-gray-500">{party.gstNumber}</p>}
+                      </>
+                    )}
                   </button>
                 );
               })}

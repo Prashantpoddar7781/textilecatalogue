@@ -10,6 +10,7 @@ import {
 import { JOURNAL_TYPE } from '../constants/bankCashSeries';
 import { defaultAccountTypeForRole, getAccountType, partyRoleForAccountType } from '../constants/accountTypes';
 import { AccountParty, Customer, ErpSession, JournalVoucher, Supplier } from '../types';
+import { AccountNameField, accountOptionsFromNames, partyAccountOptions } from './AccountNameField';
 import { AccountsInformationDialog, AddPartyConfirmDialog } from './AccountsInformationDialog';
 import { DeleteEntryButton } from './DeleteEntryButton';
 import { ErpFormShell } from './ErpFormShell';
@@ -210,8 +211,8 @@ export const JournalVoucherPage: React.FC<Props> = ({ onBack, erpSession }) => {
 
   const partyOptions = useMemo(
     () => (partyType === 'customer'
-      ? customers.map(c => ({ id: c.id, name: c.organizationName }))
-      : suppliers.map(s => ({ id: s.id, name: s.name }))),
+      ? partyAccountOptions(customers.map(c => ({ ...c, name: c.organizationName, brokerName: c.agentName })))
+      : partyAccountOptions(suppliers)),
     [customers, partyType, suppliers]
   );
 
@@ -483,30 +484,24 @@ export const JournalVoucherPage: React.FC<Props> = ({ onBack, erpSession }) => {
                   </div>
                   <div>
                     <label className={labelClass}>Party</label>
-                    <input
+                    <AccountNameField
                       className={inputClass}
-                      list="journal-parties"
                       value={partyName}
-                      onChange={e => applyPartyName(e.target.value)}
-                      onBlur={e => promptNewParty(e.target.value)}
+                      options={partyOptions}
+                      onChange={applyPartyName}
+                      onBlur={promptNewParty}
                       placeholder={partyType === 'customer' ? 'Customer name' : 'Supplier / employee'}
                     />
-                    <datalist id="journal-parties">
-                      {partyOptions.map(p => <option key={p.id} value={p.name} />)}
-                    </datalist>
                   </div>
                   <div>
                     <label className={labelClass}>Opposite A/C</label>
-                    <input
+                    <AccountNameField
                       className={inputClass}
-                      list="journal-accounts"
                       value={oppositeAccount}
-                      onChange={e => setOppositeAccount(e.target.value)}
+                      options={accountOptionsFromNames(oppositeAccounts, suppliers)}
+                      onChange={setOppositeAccount}
                       placeholder="SALARY EXP A/C"
                     />
-                    <datalist id="journal-accounts">
-                      {oppositeAccounts.map(name => <option key={name} value={name} />)}
-                    </datalist>
                   </div>
                   <div>
                     <label className={labelClass}>Party effect</label>

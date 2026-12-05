@@ -20,6 +20,7 @@ import {
   warnsOnManualEntry
 } from '../constants/erpTransactionPostingRules';
 import { BankPendingBill, CreditDebitNote, Customer, ErpSession, Supplier } from '../types';
+import { AccountNameField, partyAccountOptions } from './AccountNameField';
 import { DeleteEntryButton } from './DeleteEntryButton';
 import { ErpFormShell } from './ErpFormShell';
 import { ErpSaveButton } from './ErpSaveButton';
@@ -735,28 +736,41 @@ export const CreditDebitNotePage: React.FC<Props> = ({ noteType: initialNoteType
             <div><label className={labelClass}>Date</label><input className={inputClass} type="date" value={noteDate} onChange={e => setNoteDate(e.target.value)} /></div>
             <div>
               <label className={labelClass}>Party</label>
-              {noteType.partyType === 'customer' ? (
-                <select className={inputClass} value={customerId} onChange={e => {
-                  const c = customers.find(x => x.id === e.target.value);
-                  if (!c) {
+              <AccountNameField
+                className={inputClass}
+                value={partyName}
+                placeholder={noteType.partyType === 'customer' ? 'Select customer' : 'Select supplier'}
+                options={noteType.partyType === 'customer'
+                  ? partyAccountOptions(customers.map(c => ({ ...c, name: c.organizationName, brokerName: c.agentName })))
+                  : partyAccountOptions(suppliers)}
+                onChange={name => {
+                  setPartyName(name);
+                  if (!name.trim()) {
                     setCustomerId('');
+                    setSupplierId('');
+                  }
+                }}
+                onBlur={name => {
+                  const key = name.trim().toLowerCase();
+                  if (!key) return;
+                  if (noteType.partyType === 'customer') {
+                    const c = customers.find(row => row.organizationName.trim().toLowerCase() === key);
+                    if (!c) {
+                      setCustomerId('');
+                      return;
+                    }
+                    applyPartyGst(
+                      { name: c.organizationName, gstNumber: c.gstNumber, state: c.state },
+                      () => {
+                        setCustomerId(c.id);
+                        setSupplierId('');
+                        setPartyName(c.organizationName);
+                        if (!editingId) setDiscountPercent(String(partyDhara(c) || ''));
+                      }
+                    );
                     return;
                   }
-                  applyPartyGst(
-                    { name: c.organizationName, gstNumber: c.gstNumber, state: c.state },
-                    () => {
-                      setCustomerId(c.id);
-                      setPartyName(c.organizationName);
-                      if (!editingId) setDiscountPercent(String(partyDhara(c) || ''));
-                    }
-                  );
-                }}>
-                  <option value="">Select customer</option>
-                  {customers.map(c => <option key={c.id} value={c.id}>{c.organizationName}</option>)}
-                </select>
-              ) : (
-                <select className={inputClass} value={supplierId} onChange={e => {
-                  const s = suppliers.find(x => x.id === e.target.value);
+                  const s = suppliers.find(row => row.name.trim().toLowerCase() === key);
                   if (!s) {
                     setSupplierId('');
                     return;
@@ -765,15 +779,13 @@ export const CreditDebitNotePage: React.FC<Props> = ({ noteType: initialNoteType
                     { name: s.name, gstNumber: s.gstNumber, state: s.state },
                     () => {
                       setSupplierId(s.id);
+                      setCustomerId('');
                       setPartyName(s.name);
                       if (!editingId) setDiscountPercent(String(partyDhara(s) || ''));
                     }
                   );
-                }}>
-                  <option value="">Select supplier</option>
-                  {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
-              )}
+                }}
+              />
             </div>
             <div><label className={labelClass}>Party name</label><input className={inputClass} value={partyName} onChange={e => setPartyName(e.target.value)} /></div>
             <div>

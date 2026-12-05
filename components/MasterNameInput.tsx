@@ -4,6 +4,7 @@ import { partiesApi } from '../services/api';
 import { AccountParty } from '../types';
 import { PartyEntryContext } from '../constants/accountTypes';
 import { AccountsInformationDialog, AddPartyConfirmDialog } from './AccountsInformationDialog';
+import { AccountNameField, accountOptionsFromNames } from './AccountNameField';
 
 interface Props {
   value: string;
@@ -28,7 +29,6 @@ export const MasterNameInput: React.FC<Props> = ({
   extraKnownNames = [],
   suggestedAccountType,
   context = 'other',
-  listId,
   placeholder,
   onPartySaved
 }) => {
@@ -56,11 +56,11 @@ export const MasterNameInput: React.FC<Props> = ({
   }, [parties, extraKnownNames]);
 
   const suggestions = useMemo(() => {
-    const fromParties = parties
-      .filter(party => !suggestPattern || suggestPattern.test(party.accountType || ''))
-      .map(party => party.name);
-    return Array.from(new Set([...extraKnownNames, ...fromParties].map(name => name.trim()).filter(Boolean)))
-      .sort((a, b) => a.localeCompare(b));
+    const fromParties = parties.filter(party => !suggestPattern || suggestPattern.test(party.accountType || ''));
+    return accountOptionsFromNames(
+      [...extraKnownNames, ...fromParties.map(party => party.name)],
+      fromParties
+    );
   }, [parties, extraKnownNames, suggestPattern]);
 
   const ask = (raw: string) => {
@@ -75,19 +75,14 @@ export const MasterNameInput: React.FC<Props> = ({
 
   return (
     <>
-      <input
+      <AccountNameField
         className={className}
-        list={listId}
         value={value}
         placeholder={placeholder}
-        onChange={e => onChange(e.target.value)}
-        onBlur={e => ask(e.target.value)}
+        options={suggestions}
+        onChange={onChange}
+        onBlur={ask}
       />
-      {listId && (
-        <datalist id={listId}>
-          {suggestions.map(name => <option key={name} value={name} />)}
-        </datalist>
-      )}
       {createPortal(
         <>
           <AddPartyConfirmDialog

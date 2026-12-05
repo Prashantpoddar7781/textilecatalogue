@@ -4,6 +4,7 @@ import { postingPartyAccountType } from '../constants/erpTransactionPostingRules
 import { getGstDefaultsForTransactionType } from '../constants/erpTransactionTypes';
 import { salesOrdersApi, workDespatchesApi } from '../services/api';
 import { AccountParty, ErpSession, SalesItemMaster, WorkLineItem } from '../types';
+import { AccountNameField, partyAccountOptions } from './AccountNameField';
 import { AccountsInformationDialog, AddPartyConfirmDialog } from './AccountsInformationDialog';
 import { GstTypeSelect, useMissingGstPrompt } from './GstTypeField';
 import { gstTypeFromGstin, isNonGstType } from '../utils/partyGst';
@@ -521,15 +522,14 @@ export const WorkDespatchPage: React.FC<Props> = ({ onBack, erpSession }) => {
               <label><span className={labelClass}>Date</span><input type="date" className={inputClass} value={despatchDate} onChange={e => setDespatchDate(e.target.value)} /></label>
               <label className="md:col-span-2">
                 <span className={labelClass}>Party</span>
-                <input
-                  list="work-desp-parties"
+                <AccountNameField
                   className={inputClass}
                   value={partyName}
-                  onChange={e => applyParty(e.target.value)}
-                  onBlur={e => promptIfNewParty(e.target.value)}
+                  options={partyAccountOptions(parties)}
+                  onChange={applyParty}
+                  onBlur={promptIfNewParty}
                   placeholder="Select party / khataval"
                 />
-                <datalist id="work-desp-parties">{parties.map(p => <option key={p.name} value={p.name} />)}</datalist>
               </label>
               <label><span className={labelClass}>State</span><input className={inputClass} value={stateCode} onChange={e => setStateCode(e.target.value)} /></label>
               <label>

@@ -278,6 +278,10 @@ router.get('/meta', authenticateToken, requireActiveSubscription, async (req, re
         gstNumber: s.gstNumber || null,
         panNumber: pan || null,
         suggestedTdsPercent: suggestTdsPercentFromPan(pan),
+        accountType: s.accountType || null,
+        brokerName: s.brokerName || null,
+        address: s.address || null,
+        city: s.city || null,
         source: 'supplier'
       });
     }
@@ -293,7 +297,11 @@ router.get('/meta', authenticateToken, requireActiveSubscription, async (req, re
           ...current,
           gstNumber: current.gstNumber || c.gstNumber || null,
           panNumber: pan || null,
-          suggestedTdsPercent: suggestTdsPercentFromPan(pan)
+          suggestedTdsPercent: suggestTdsPercentFromPan(pan),
+          accountType: current.accountType || c.accountType || null,
+          brokerName: current.brokerName || c.agentName || null,
+          address: current.address || c.address || null,
+          city: current.city || c.city || null
         });
         continue;
       }
@@ -303,6 +311,10 @@ router.get('/meta', authenticateToken, requireActiveSubscription, async (req, re
         gstNumber: c.gstNumber || null,
         panNumber: pan || null,
         suggestedTdsPercent: suggestTdsPercentFromPan(pan),
+        accountType: c.accountType || null,
+        brokerName: c.agentName || null,
+        address: c.address || null,
+        city: c.city || null,
         source: 'customer'
       });
     }

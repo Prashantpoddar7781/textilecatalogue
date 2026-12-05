@@ -17,6 +17,7 @@ import {
   postingDiscountAccount
 } from '../constants/erpTransactionPostingRules';
 import { AccountsInformationDialog, AddPartyConfirmDialog } from './AccountsInformationDialog';
+import { AccountNameField, accountOptionsFromNames, partyAccountOptions } from './AccountNameField';
 import { GstTypeSelect, useMissingGstPrompt } from './GstTypeField';
 import { gstModeFromType, gstTypeFromGstin, isNonGstType } from '../utils/partyGst';
 import { DeleteEntryButton } from './DeleteEntryButton';
@@ -1712,28 +1713,23 @@ export const ErpSalesPage: React.FC<Props> = ({ onBack, erpSession }) => {
               )}
               <label className="md:col-span-2">
                 <span className={labelClass}>{(isFinishSales || isGoodsReturn) ? '1. Party (required first)' : 'Party'}</span>
-                <input
+                <AccountNameField
                   className={`${inputClass} ${(isFinishSales || isGoodsReturn) ? 'border-amber-400 bg-amber-50' : ''}`}
-                  list="erp-sales-parties"
                   readOnly={invoiceLocked}
                   value={partyName}
+                  options={partyAccountOptions(customers.map(customer => ({ ...customer, name: customer.organizationName, brokerName: customer.agentName })))}
                   placeholder={(isFinishSales || isGoodsReturn) ? 'Select or type party name first' : ''}
-                  onChange={e => {
-                    const next = e.target.value;
+                  onChange={next => {
                     const changed = next.trim().toLowerCase() !== partyName.trim().toLowerCase();
                     setPartyName(next);
                     if (!isSalesOrder && changed) {
-                      // Drop old customerId so Ord/Ref queries by the typed party name.
                       setCustomerId('');
                       clearLinkedOrder();
                     }
                     if (!next.trim()) setCustomerId('');
                   }}
-                  onBlur={e => applyPartyByName(e.target.value)}
+                  onBlur={applyPartyByName}
                 />
-                <datalist id="erp-sales-parties">
-                  {customers.map(customer => <option key={customer.id} value={customer.organizationName} />)}
-                </datalist>
               </label>
               {isGoodsReturn && (
                 <label className="md:col-span-2">
@@ -1798,21 +1794,13 @@ export const ErpSalesPage: React.FC<Props> = ({ onBack, erpSession }) => {
               <label><span className={labelClass}>Haste</span><input className={inputClass} value={haste} onChange={e => setHaste(e.target.value)} /></label>
               <label>
                 <span className={labelClass}>Broker</span>
-                <input
+                <AccountNameField
                   className={inputClass}
-                  list="erp-sales-brokers"
                   value={brokerName}
-                  onChange={e => setBrokerName(e.target.value)}
-                  onBlur={e => applyBrokerByName(e.target.value)}
-                  onKeyDown={e => {
-                    if (e.key !== 'Enter') return;
-                    e.preventDefault();
-                    applyBrokerByName((e.target as HTMLInputElement).value);
-                  }}
+                  options={accountOptionsFromNames(brokerOptions, accountParties)}
+                  onChange={setBrokerName}
+                  onBlur={applyBrokerByName}
                 />
-                <datalist id="erp-sales-brokers">
-                  {brokerOptions.map(name => <option key={name} value={name} />)}
-                </datalist>
               </label>
               <label><span className={labelClass}>Haste GSTIN</span><input className={inputClass} value={hasteGstin} onChange={e => setHasteGstin(e.target.value)} /></label>
               <label>

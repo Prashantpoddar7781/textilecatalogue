@@ -4,6 +4,7 @@ import { millReceiptsApi } from '../services/api';
 import { getGstDocumentType, getItcEligibility, gstReturnSection, postingDiscountAccount, postingTdsAccount, postingTdsPercent, resolveDefaultTdsPercent } from '../constants/erpTransactionPostingRules';
 import { getGstDefaultsForTransactionType } from '../constants/erpTransactionTypes';
 import { AccountParty, ErpSession, MillPendingDispatch, MillReceipt, MillReceiptTakaRow } from '../types';
+import { AccountNameField, partyAccountOptions } from './AccountNameField';
 import { AccountsInformationDialog, AddPartyConfirmDialog } from './AccountsInformationDialog';
 import { GstTypeSelect, useMissingGstPrompt } from './GstTypeField';
 import { isNonGstType } from '../utils/partyGst';
@@ -948,25 +949,22 @@ export const MillReceiptPage: React.FC<Props> = ({ onBack, erpSession }) => {
               </div>
               <div className="md:col-span-2">
                 <label className={labelClass}>Mill A/C</label>
-                <input
-                  list="mill-receipt-mills"
+                <AccountNameField
                   className={inputClass}
                   value={millName}
-                  onChange={e => setMillName(e.target.value)}
-                  onBlur={() => {
-                    applyMillPartyDefaults(millName);
-                    if (linesMill && millName.trim().toLowerCase() !== linesMill.toLowerCase()) {
+                  options={partyAccountOptions(millParties)}
+                  placeholder="Select mill"
+                  onChange={setMillName}
+                  onBlur={name => {
+                    applyMillPartyDefaults(name);
+                    if (linesMill && name.trim().toLowerCase() !== linesMill.toLowerCase()) {
                       setLines([]);
                       setActiveLineKey(null);
                       setLinesMill('');
                       resetLine();
                     }
                   }}
-                  placeholder="Select mill"
                 />
-                <datalist id="mill-receipt-mills">
-                  {mills.map(m => <option key={m} value={m} />)}
-                </datalist>
               </div>
               <div>
                 <label className={labelClass}>Type</label>

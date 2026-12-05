@@ -7,6 +7,7 @@ import { postingSaleOrPurchaseAccount } from '../constants/erpTransactionPosting
 import { CreditDebitNote, ErpSession, Supplier } from '../types';
 import { roundTdsRupee } from '../utils/rupeeRound';
 import { rememberedEntryType, rememberEntryType } from '../utils/continueEntry';
+import { AccountNameField, partyAccountOptions } from './AccountNameField';
 import { DeleteEntryButton } from './DeleteEntryButton';
 import { ErpFormShell } from './ErpFormShell';
 import { ErpPageBack } from './ErpPageBack';
@@ -286,19 +287,16 @@ export const TdsNotePage: React.FC<Props> = ({ onBack, erpSession }) => {
                 </label>
                 <label className="md:col-span-2">
                   <span className={labelText}>Party</span>
-                  <input
+                  <AccountNameField
                     className={inputClass}
-                    list="tds-parties"
                     value={partyName}
-                    onChange={event => {
-                      setPartyName(event.target.value);
-                      const hit = suppliers.find(row => row.name.toLowerCase() === event.target.value.trim().toLowerCase());
+                    options={partyAccountOptions(suppliers)}
+                    onChange={name => {
+                      setPartyName(name);
+                      const hit = suppliers.find(row => row.name.toLowerCase() === name.trim().toLowerCase());
                       setSupplierId(hit?.id || '');
                     }}
                   />
-                  <datalist id="tds-parties">
-                    {suppliers.map(row => <option key={row.id} value={row.name} />)}
-                  </datalist>
                 </label>
                 <label>
                   <span className={labelText}>Voucher</span>

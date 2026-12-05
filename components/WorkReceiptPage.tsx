@@ -5,6 +5,7 @@ import { getGstDefaultsForTransactionType } from '../constants/erpTransactionTyp
 import { workReceiptsApi } from '../services/api';
 import { resolvePartyPan, suggestTdsPercentFromPan } from '../utils/tds';
 import { AccountParty, ErpSession, LinkedSourceDocument, WorkLineItem } from '../types';
+import { AccountNameField, partyAccountOptions } from './AccountNameField';
 import { AccountsInformationDialog, AddPartyConfirmDialog } from './AccountsInformationDialog';
 import { GstTypeSelect, useMissingGstPrompt } from './GstTypeField';
 import { gstTypeFromGstin, isNonGstType } from '../utils/partyGst';
@@ -21,6 +22,7 @@ import { partyDhara } from '../utils/partyBillingTerms';
 import { copyLines, omitCopyFields } from '../hooks/useEntryCopyPaste';
 import { roundRupee } from '../utils/rupeeRound';
 import { focusAdjacentField } from '../hooks/useErpFormKeyboard';
+import { scrollActiveOption } from '../utils/scrollActiveOption';
 import { useVoucherJump } from '../hooks/useVoucherJump';
 import { rememberEntryType, rememberedEntryType } from '../utils/continueEntry';
 
@@ -154,6 +156,7 @@ function LineChallanPick({
   const [box, setBox] = useState<{ top: number; left: number; width: number } | null>(null);
   const blankEnters = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { setQuery(value); }, [value]);
 
@@ -165,6 +168,11 @@ function LineChallanPick({
       return hay.includes(q);
     });
   }, [pending, query, taken]);
+
+  useEffect(() => {
+    if (!open) return;
+    scrollActiveOption(listRef.current, highlight);
+  }, [open, highlight, matches]);
 
   const placeBox = () => {
     const el = inputRef.current;
@@ -235,10 +243,7 @@ function LineChallanPick({
             e.preventDefault();
             e.stopPropagation();
             if (open && matches.length) {
-              setHighlight(current => {
-                const start = current < 0 ? 0 : current;
-                return Math.min(start + 1, matches.length - 1);
-              });
+              setHighlight(current => (current < 0 ? 0 : Math.min(current + 1, matches.length - 1)));
               return;
             }
             const row = e.currentTarget.closest('[data-erp-line]');
@@ -282,16 +287,18 @@ function LineChallanPick({
       />
       {open && box && (
         <div
+          ref={listRef}
           className="fixed z-[70] max-h-64 overflow-y-auto rounded-lg border border-fuchsia-200 bg-white shadow-xl"
           style={{ top: box.top, left: box.left, width: box.width }}
         >
           {matches.length === 0 && (
             <p className="px-3 py-2 text-[11px] font-semibold text-gray-500">No pending challan for that search.</p>
           )}
-          {matches.slice(0, 40).map((choice, index) => (
+          {matches.map((choice, index) => (
             <button
               key={`${choice.source.sourceId}:${choice.pendingLine.lineNo || index}`}
               type="button"
+              data-option-index={index}
               className={`block w-full px-3 py-1.5 text-left text-[11px] font-bold ${index === highlight ? 'bg-fuchsia-100 text-fuchsia-900' : 'text-gray-800 hover:bg-fuchsia-50'}`}
               onMouseDown={e => {
                 e.preventDefault();
@@ -1278,20 +1285,17 @@ export const WorkReceiptPage: React.FC<Props> = ({ onBack, erpSession }) => {
               <label><span className={labelClass}>Date</span><input type="date" className={inputClass} value={receiptDate} onChange={e => setReceiptDate(e.target.value)} /></label>
               <label className="md:col-span-2">
                 <span className={labelClass}>Party</span>
-                <input
+                <AccountNameField
                   className={inputClass}
-                  list="work-rec-parties"
                   value={partyName}
-                  onChange={e => {
-                    setPartyName(e.target.value);
+                  options={partyAccountOptions(parties)}
+                  onChange={name => {
+                    setPartyName(name);
                     setAllowUnknownParty(false);
-                    applyPartyDefaults(e.target.value);
+                    applyPartyDefaults(name);
                   }}
-                  onBlur={e => promptIfNewParty(e.target.value)}
+                  onBlur={promptIfNewParty}
                 />
-                <datalist id="work-rec-parties">
-                  {parties.map(p => <option key={p.name} value={p.name} />)}
-                </datalist>
               </label>
               <label>
                 <span className={labelClass}>

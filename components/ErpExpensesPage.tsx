@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AccountNameField, accountOptionsFromNames, partyAccountOptions } from './AccountNameField';
 import { BillDiscountFields } from './BillDiscountFields';
 import { Loader2, Plus, Trash2 } from 'lucide-react';
 import { bankEntriesApi, purchasesApi } from '../services/api';
@@ -750,33 +751,27 @@ export const ErpExpensesPage: React.FC<Props> = ({ onBack, erpSession }) => {
               </label>
               <label className="md:col-span-2">
                 <span className={labelClass}>Party</span>
-                <input
+                <AccountNameField
                   className={inputClass}
-                  list="erp-expense-parties"
                   value={partyName}
+                  options={partyAccountOptions(suppliers)}
                   placeholder="Select or type supplier name"
-                  onChange={e => {
-                    setPartyName(e.target.value);
-                    if (!e.target.value.trim()) setSupplierId('');
+                  onChange={next => {
+                    setPartyName(next);
+                    if (!next.trim()) setSupplierId('');
                   }}
-                  onBlur={e => applyPartyByName(e.target.value)}
+                  onBlur={applyPartyByName}
                 />
-                <datalist id="erp-expense-parties">
-                  {suppliers.map(supplier => <option key={supplier.id} value={supplier.name} />)}
-                </datalist>
               </label>
               <label>
                 <span className={labelClass}>PUR A/C</span>
-                <input
+                <AccountNameField
                   className={inputClass}
-                  list="erp-expense-purchase-accounts"
                   value={purchaseAccount}
-                  onChange={e => setPurchaseAccount(e.target.value)}
+                  options={accountOptionsFromNames(purchaseAccountSuggestions, suppliers)}
+                  onChange={setPurchaseAccount}
                   placeholder="Purchase account"
                 />
-                <datalist id="erp-expense-purchase-accounts">
-                  {purchaseAccountSuggestions.map(name => <option key={name} value={name} />)}
-                </datalist>
               </label>
               <label>
                 <span className={labelClass}>State</span>

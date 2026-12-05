@@ -6,6 +6,7 @@ import { postingPartyAccountType, formatSeriesBillNumber, getGstDocumentType, ge
 import { greyPurchasesApi, purchasesApi, salesOrdersApi } from '../services/api';
 import { isWrongGstNumber, normalizeGstNumber } from '../services/gstValidation';
 import { AccountParty, ErpSession, GreyPurchaseLine, GreyTakaDetailRow, SalesItemMaster, Supplier } from '../types';
+import { AccountNameField, partyAccountOptions } from './AccountNameField';
 import { AccountsInformationDialog, AddPartyConfirmDialog } from './AccountsInformationDialog';
 import { GstTypeSelect, useMissingGstPrompt } from './GstTypeField';
 import { gstTypeFromGstin, isNonGstType } from '../utils/partyGst';
@@ -642,23 +643,19 @@ export const GreyPurchasePage: React.FC<Props> = ({ onBack, erpSession }) => {
                 </label>
                 <label className="xl:col-span-2">
                   <span className={labelClass}>Party A/C</span>
-                  <input
-                    list="grey-party-list"
+                  <AccountNameField
                     className={inputClass}
                     value={partyName}
-                    onChange={e => {
-                      const name = e.target.value;
+                    options={partyAccountOptions(suppliers)}
+                    required
+                    onChange={name => {
                       setPartyName(name);
                       setAllowUnknownParty(false);
                       const match = knownSupplier(name);
                       applyParty(match || null);
                     }}
-                    onBlur={e => promptIfNewParty(e.target.value)}
-                    required
+                    onBlur={promptIfNewParty}
                   />
-                  <datalist id="grey-party-list">
-                    {suppliers.map(s => <option key={s.id} value={s.name} />)}
-                  </datalist>
                 </label>
                 <label>
                   <span className={labelClass}>Voucher No.</span>
