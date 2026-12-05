@@ -101,8 +101,8 @@ const compareOldestBill = (
 const formatDate = (value?: string | null) =>
   value ? new Date(value).toLocaleDateString('en-IN') : '-';
 
-const inputClass = 'w-full rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm font-semibold outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100';
-const labelClass = 'mb-1 block text-[10px] font-black uppercase tracking-widest text-gray-500';
+const inputClass = 'w-full rounded-xl border border-gray-200 bg-white px-2.5 py-1.5 text-sm font-semibold outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100';
+const labelClass = 'mb-0.5 block text-[10px] font-black uppercase tracking-wide text-gray-500';
 
 const emptyForm = () => {
   const series = DEFAULT_BANK_CASH_SERIES;
@@ -1332,8 +1332,8 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
   };
 
   return (
-    <div className="min-h-screen bg-[#F6F7FB]">
-      <header className="sticky top-0 z-30 border-b bg-white/95 px-4 py-3 shadow-sm backdrop-blur-xl">
+    <div className="flex h-screen flex-col overflow-hidden bg-[#F6F7FB]">
+      <header className="shrink-0 border-b bg-white/95 px-4 py-2 shadow-sm backdrop-blur-xl">
         <div className="mx-auto flex max-w-[1400px] items-center justify-between gap-4">
           <ErpPageBack onBack={onBack} className="flex items-center gap-2 text-sm font-bold text-gray-600 hover:text-gray-900" />
           <div className="text-center">
@@ -1371,15 +1371,15 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1400px] px-4 py-6">
-        {error && <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">{error}</div>}
-        {notice && <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">{notice}</div>}
+      <main className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col px-3 py-2">
+        {error && <div className="mb-2 shrink-0 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-semibold text-red-700">{error}</div>}
+        {notice && <div className="mb-2 shrink-0 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">{notice}</div>}
 
         {viewMode === 'entry' ? (
           <ErpFormShell
             onSave={() => { void saveEntry(); }}
             saving={saving}
-            className="space-y-4"
+            className="flex min-h-0 flex-1 flex-col gap-2 [&>p]:mt-1 [&>p]:shrink-0"
             entryCopy={{
               key: normalizeBankCashSeries(form.series || form.transactionType),
               label: `${normalizeBankCashSeries(form.series || form.transactionType)} ${form.voucherNumber || ''}`.trim(),
@@ -1400,10 +1400,10 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
               onError: message => setError(message)
             }}
           >
-            {/* Header — Empire order */}
-            <section className="rounded-3xl border border-gray-100 bg-white p-5 shadow-sm">
-              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-6">
-                <div className="xl:col-span-2">
+            {/* Header — one band, so the bills and totals stay on the screen */}
+            <section className="shrink-0 rounded-3xl border border-gray-100 bg-white p-3 shadow-sm">
+              <div className="grid grid-cols-2 gap-x-2 gap-y-1.5 md:grid-cols-4 xl:grid-cols-12">
+                <div className="xl:col-span-3">
                   <label className={labelClass}>Company</label>
                   <input
                     ref={companyRef}
@@ -1412,7 +1412,7 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                     onChange={e => setForm(f => ({ ...f, companyName: e.target.value }))}
                   />
                 </div>
-                <div>
+                <div className="xl:col-span-2">
                   <label className={labelClass}>Series</label>
                   <select className={inputClass} value={form.series} onChange={e => applySeries(e.target.value)}>
                     {BANK_CASH_SERIES.map(series => (
@@ -1438,12 +1438,17 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                     onKeyDown={e => { void onVoucherEnter(e); }}
                   />
                 </div>
-                <div>
+                <div className="xl:col-span-2">
                   <label className={labelClass}>Date</label>
                   <input className={inputClass} type="date" value={form.entryDate} onChange={e => setForm(f => ({ ...f, entryDate: e.target.value }))} />
                 </div>
-                <div>
-                  <label className={labelClass}>A/C Name</label>
+                <div className="xl:col-span-2">
+                  <label className="mb-0.5 flex items-baseline justify-between gap-1 text-[10px] font-black uppercase tracking-wide text-gray-500">
+                    <span>A/C Name</span>
+                    <span className="shrink-0 normal-case tracking-normal text-amber-800">
+                      Bal. {partyBalance == null ? '…' : formatPartyBalance(partyBalance, form.partyType)}
+                    </span>
+                  </label>
                   <div>
                     <input
                       className={inputClass}
@@ -1470,9 +1475,8 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                       <option key={name} value={name} />
                     ))}
                   </datalist>
-                  <p className="mt-1 text-xs font-bold text-amber-800">Cur. Bal.: {partyBalance == null ? '…' : formatPartyBalance(partyBalance, form.partyType)}</p>
                 </div>
-                <div>
+                <div className={form.entryType === 'receipt' ? '' : 'xl:col-span-2'}>
                   <label className={labelClass}>{form.entryType === 'receipt' ? 'Rec. Amt.' : 'Paid Amt.'}</label>
                   <input
                     className={inputClass}
@@ -1486,43 +1490,30 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                       setForm(f => ({ ...f, amount: e.target.value }));
                     }}
                   />
-                  {form.entryType === 'receipt' && (
-                    <label className="mt-2 block">
-                      <span className={labelClass}>Comm %</span>
-                      <input
-                        className={inputClass}
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={commissionPercent}
-                        onChange={e => {
-                          setCommissionTouched(true);
-                          setCommissionPercent(e.target.value);
-                        }}
-                      />
-                    </label>
-                  )}
-                  {summary.adjustLess > 0.05 && (
-                    <p className="mt-1 text-[11px] font-semibold text-rose-700">
-                      Bills exceed {form.entryType === 'receipt' ? 'Rec' : 'Paid'} by {formatMoney(summary.adjustLess)} — Type U, J, C or D to pick Unadj / Journal / note, or lower Adjust.
-                    </p>
-                  )}
-                  {summary.adjustAdd > 0.05 && (
-                    <p className="mt-1 text-[11px] font-semibold text-amber-800">
-                      {formatMoney(summary.adjustAdd)} still open — pick more bills. A note or Unadj can be picked too.
-                    </p>
-                  )}
-                  {summary.unadjAvailable > 0 && summary.adjustLess <= 0.05 && summary.adjustAdd <= 0.05 && (
-                    <p className="mt-1 text-[11px] font-semibold text-violet-700">
-                      Unadj. pending: {formatMoney(summary.unadjAvailable)} — Type U then pick in Bill No.
-                    </p>
-                  )}
                 </div>
-              </div>
-
-              <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-                <div>
-                  <label className={labelClass}>Bank / Cash</label>
+                {form.entryType === 'receipt' && (
+                  <div>
+                    <label className={labelClass}>Comm %</label>
+                    <input
+                      className={inputClass}
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={commissionPercent}
+                      onChange={e => {
+                        setCommissionTouched(true);
+                        setCommissionPercent(e.target.value);
+                      }}
+                    />
+                  </div>
+                )}
+                <div className="xl:col-span-3">
+                  <label className="mb-0.5 flex items-baseline justify-between gap-1 text-[10px] font-black uppercase tracking-wide text-gray-500">
+                    <span>Bank / Cash</span>
+                    <span className="shrink-0 normal-case tracking-normal text-sky-800">
+                      Bal. {formatBankBalance(bankBalance)}
+                    </span>
+                  </label>
                   <div className="flex gap-2">
                     <input
                       className={inputClass}
@@ -1552,11 +1543,10 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                       <option key={account.name} value={account.name} />
                     ))}
                   </datalist>
-                  <p className="mt-1 text-xs font-bold text-sky-800">Cur. Bal.: {formatBankBalance(bankBalance)}</p>
                 </div>
 
-                <div>
-                  <label className={labelClass}>Draw / Cheque (other party&apos;s bank)</label>
+                <div className="xl:col-span-2">
+                  <label className={labelClass} title="Other party's bank">Draw / Cheque</label>
                   <input
                     className={inputClass}
                     placeholder="HDFC"
@@ -1564,35 +1554,11 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                     onChange={e => setForm(f => ({ ...f, referenceNumber: e.target.value }))}
                   />
                 </div>
-              </div>
-
-              <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
                 <div>
                   <label className={labelClass}>Chq. No.</label>
                   <input className={inputClass} value={form.chequeNumber} onChange={e => setForm(f => ({ ...f, chequeNumber: e.target.value }))} />
-                  {form.entryType === 'payment' && form.paymentMode === 'bank' && (
-                    <button
-                      type="button"
-                      className="mt-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[10px] font-black uppercase text-slate-800 disabled:opacity-40"
-                      disabled={!form.partyName.trim() || !(Number(form.amount) > 0)}
-                      onClick={() => {
-                        const party = accountParties.find(row => row.name.trim().toLowerCase() === form.partyName.trim().toLowerCase());
-                        const opened = openChequePrint({
-                          payee: form.partyName,
-                          date: form.chequeDate || form.entryDate,
-                          amount: Number(form.amount) || 0,
-                          remark: form.remarks,
-                          address: [party?.address, party?.city].filter(Boolean).join(', '),
-                          phone: party?.mobileNumber || ''
-                        });
-                        if (!opened) setError('Allow pop-ups for this site, then print the cheque again.');
-                      }}
-                    >
-                      Print cheque
-                    </button>
-                  )}
                 </div>
-                <div>
+                <div className="xl:col-span-2">
                   <label className={labelClass}>Chq. Date</label>
                   <input className={inputClass} type="date" value={form.chequeDate} onChange={e => setForm(f => ({ ...f, chequeDate: e.target.value }))} />
                 </div>
@@ -1605,7 +1571,7 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                     title="Auto from date — 16/07 → 1607"
                   />
                 </div>
-                <div>
+                <div className="xl:col-span-3">
                   <label className={labelClass}>Remark</label>
                   <input
                     className={inputClass}
@@ -1621,11 +1587,20 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                   />
                 </div>
               </div>
+              {(summary.adjustLess > 0.05 || summary.adjustAdd > 0.05 || (summary.unadjAvailable > 0 && summary.adjustLess <= 0.05 && summary.adjustAdd <= 0.05)) && (
+                <p className={`mt-1.5 text-[11px] font-semibold ${summary.adjustLess > 0.05 ? 'text-rose-700' : summary.adjustAdd > 0.05 ? 'text-amber-800' : 'text-violet-700'}`}>
+                  {summary.adjustLess > 0.05
+                    ? `Bills exceed ${form.entryType === 'receipt' ? 'Rec' : 'Paid'} by ${formatMoney(summary.adjustLess)} — Type U, J, C or D, or lower Adjust.`
+                    : summary.adjustAdd > 0.05
+                      ? `${formatMoney(summary.adjustAdd)} still open — pick more bills, a note, or Unadj.`
+                      : `Unadj. pending ${formatMoney(summary.unadjAvailable)} — Type U, then pick in Bill.`}
+                </p>
+              )}
             </section>
 
             {/* Bill lines — Type, then Bill, on the same row as the amounts. */}
-            <section data-erp-line-grid className="rounded-3xl border border-gray-100 bg-white shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-3">
+            <section data-erp-line-grid className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl border border-gray-100 bg-white shadow-sm">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5">
                 <h2 className="text-sm font-black uppercase tracking-wide text-gray-900">Bill allocation</h2>
                 <button
                   type="button"
@@ -1639,9 +1614,9 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                   Clear picks
                 </button>
               </div>
-              <div>
+              <div className="min-h-0 flex-1 overflow-auto">
                 <table className="min-w-full text-left text-sm">
-                  <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-gray-500">
+                  <thead className="sticky top-0 z-10 bg-slate-50 text-[11px] uppercase tracking-wide text-gray-500">
                     <tr>
                       <th className="px-3 py-2">Type</th>
                       <th className="px-3 py-2">Bill</th>
@@ -1665,24 +1640,24 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                           data-erp-line-filled
                           className={`border-t ${deduct ? 'bg-violet-50/80' : 'bg-indigo-50/70'}`}
                         >
-                          <td className={`px-3 py-2.5 text-xs font-semibold ${deduct ? 'text-violet-700' : 'text-gray-600'}`}>
+                          <td className={`px-2 py-1.5 text-xs font-semibold ${deduct ? 'text-violet-700' : 'text-gray-600'}`}>
                             {bill.oppositeAccount ? `${bill.transactionType || 'JOURNAL'} · ${bill.oppositeAccount}` : (bill.transactionType || '-')}
                           </td>
-                          <td className={`px-3 py-2.5 font-black ${deduct ? 'text-violet-800' : 'text-gray-900'}`}>{bill.billNumber}</td>
-                          <td className="px-3 py-2.5">{formatDate(bill.billDate)}</td>
-                          <td className="px-3 py-2.5 text-right">
+                          <td className={`px-2 py-1.5 font-black ${deduct ? 'text-violet-800' : 'text-gray-900'}`}>{bill.billNumber}</td>
+                          <td className="px-2 py-1.5">{formatDate(bill.billDate)}</td>
+                          <td className="px-2 py-1.5 text-right">
                             {deduct ? formatMoney(-(bill.taxableAmount || bill.billAmount || 0)) : formatMoney(bill.taxableAmount || 0)}
                           </td>
-                          <td className={`px-3 py-2.5 text-right font-semibold ${deduct ? 'text-violet-800' : ''}`}>
+                          <td className={`px-2 py-1.5 text-right font-semibold ${deduct ? 'text-violet-800' : ''}`}>
                             {deduct ? formatMoney(-(bill.billAmount || 0)) : formatMoney(bill.billAmount)}
                           </td>
-                          <td className="px-3 py-2.5">{bill.voucherNumber || '-'}</td>
-                          <td className="px-3 py-2.5 tabular-nums">{bill.days || 0}{bill.grace ? ` / ${bill.grace}g` : ''}</td>
-                          <td className="px-3 py-2.5 text-right">
+                          <td className="px-2 py-1.5">{bill.voucherNumber || '-'}</td>
+                          <td className="px-2 py-1.5 tabular-nums">{bill.days || 0}{bill.grace ? ` / ${bill.grace}g` : ''}</td>
+                          <td className="px-2 py-1.5 text-right">
                             {deduct ? '—' : (
                               <input
                                 data-erp-disc={bill.billId}
-                                className="w-16 rounded-lg border border-amber-300 bg-white px-2 py-1.5 text-right text-sm font-bold"
+                                className="w-16 rounded-lg border border-amber-300 bg-white px-2 py-1 text-right text-sm font-bold"
                                 type="number"
                                 min="0"
                                 step="0.01"
@@ -1691,10 +1666,10 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                               />
                             )}
                           </td>
-                          <td className="px-3 py-2.5 text-right">
+                          <td className="px-2 py-1.5 text-right">
                             {deduct ? '—' : (
                               <input
-                                className="w-24 rounded-lg border border-amber-300 bg-white px-2 py-1.5 text-right text-sm font-bold"
+                                className="w-24 rounded-lg border border-amber-300 bg-white px-2 py-1 text-right text-sm font-bold"
                                 type="number"
                                 min="0"
                                 step="0.01"
@@ -1703,9 +1678,9 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                               />
                             )}
                           </td>
-                          <td className="px-3 py-2.5 text-right">
+                          <td className="px-2 py-1.5 text-right">
                             <input
-                              className={`w-28 rounded-lg border px-2 py-1.5 text-right text-sm font-bold ${
+                              className={`w-28 rounded-lg border px-2 py-1 text-right text-sm font-bold ${
                                 deduct ? 'border-violet-300 bg-white' : 'border-indigo-300 bg-white'
                               }`}
                               type="number"
@@ -1899,54 +1874,75 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
               </div>
             </section>
 
-            {/* Footer totals — Empire labels */}
-            <section className="rounded-3xl border border-indigo-100 bg-white p-5 shadow-sm">
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-                <div className="rounded-2xl bg-gray-50 px-4 py-3">
-                  <p className={labelClass}>Gross Amt</p>
-                  <p className="text-lg font-black text-gray-900">{formatMoney(summary.grossAmount)}</p>
+            {/* Footer totals stay on the screen with the header */}
+            <section className="shrink-0 rounded-3xl border border-indigo-100 bg-white px-3 py-2 shadow-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="grid min-w-0 flex-1 grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+                  <div className="rounded-xl bg-gray-50 px-3 py-1.5">
+                    <p className={labelClass}>Gross Amt</p>
+                    <p className="text-sm font-black text-gray-900">{formatMoney(summary.grossAmount)}</p>
+                  </div>
+                  <div className="rounded-xl bg-amber-50 px-3 py-1.5">
+                    <p className={labelClass}>Adjust Pend.</p>
+                    <p className={`text-sm font-black ${summary.adjustPending < 0 ? 'text-violet-800' : 'text-amber-900'}`}>
+                      {formatMoney(summary.adjustPending)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-indigo-50 px-3 py-1.5">
+                    <p className={labelClass}>Net Bill Amt</p>
+                    <p className="text-sm font-black text-indigo-900">{formatMoney(summary.netBillAmount)}</p>
+                  </div>
+                  <div className="rounded-xl bg-sky-50 px-3 py-1.5">
+                    <p className={labelClass}>
+                      {summary.unadjAdjust > 0 ? 'Adjust Less' : (summary.adjustAdd > 0 ? 'Adjust Add' : 'Adjust Less')}
+                    </p>
+                    <p className={`text-sm font-black ${summary.settlementComplete ? 'text-emerald-600' : 'text-sky-900'}`}>
+                      {summary.settlementComplete
+                        ? formatMoney(0)
+                        : summary.unadjAdjust > 0
+                          ? formatMoney(-summary.unadjAdjust)
+                          : formatMoney(summary.adjustAdd > 0 ? summary.adjustAdd : summary.adjustLess)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-emerald-50 px-3 py-1.5">
+                    <p className={labelClass}>Taxable (Paid Bills)</p>
+                    <p className="text-sm font-black text-emerald-900">{formatMoney(summary.taxableValuePaidBills)}</p>
+                  </div>
                 </div>
-                <div className="rounded-2xl bg-amber-50 px-4 py-3">
-                  <p className={labelClass}>Adjust Pend.</p>
-                  <p className={`text-lg font-black ${summary.adjustPending < 0 ? 'text-violet-800' : 'text-amber-900'}`}>
-                    {formatMoney(summary.adjustPending)}
-                  </p>
-                </div>
-                <div className="rounded-2xl bg-indigo-50 px-4 py-3">
-                  <p className={labelClass}>Net Bill Amt</p>
-                  <p className="text-lg font-black text-indigo-900">{formatMoney(summary.netBillAmount)}</p>
-                </div>
-                <div className="rounded-2xl bg-sky-50 px-4 py-3">
-                  <p className={labelClass}>
-                    {summary.unadjAdjust > 0 ? 'Adjust Less' : (summary.adjustAdd > 0 ? 'Adjust Add' : 'Adjust Less')}
-                  </p>
-                  <p className={`text-lg font-black ${summary.settlementComplete ? 'text-emerald-600' : 'text-sky-900'}`}>
-                    {summary.settlementComplete
-                      ? formatMoney(0)
-                      : summary.unadjAdjust > 0
-                        ? formatMoney(-summary.unadjAdjust)
-                        : formatMoney(summary.adjustAdd > 0 ? summary.adjustAdd : summary.adjustLess)}
-                  </p>
-                </div>
-                <div className="rounded-2xl bg-emerald-50 px-4 py-3">
-                  <p className={labelClass}>Taxable (Paid Bills)</p>
-                  <p className="text-lg font-black text-emerald-900">{formatMoney(summary.taxableValuePaidBills)}</p>
-                </div>
-              </div>
-
-              <div className="mt-4 flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2">
                 <ErpSaveButton
                   saving={saving}
                   label="Save Entry"
-                  className="flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-black text-white disabled:opacity-60"
+                  className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-black text-white disabled:opacity-60"
                 />
                 <button
                   type="button"
                   onClick={() => void resetForm()}
-                  className="rounded-xl border border-gray-200 bg-white px-5 py-3 text-sm font-black text-gray-700"
+                  className="rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm font-black text-gray-700"
                 >
                   Clear
                 </button>
+                {form.entryType === 'payment' && form.paymentMode === 'bank' && (
+                  <button
+                    type="button"
+                    className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-black text-slate-800 disabled:opacity-40"
+                    disabled={!form.partyName.trim() || !(Number(form.amount) > 0)}
+                    onClick={() => {
+                      const party = accountParties.find(row => row.name.trim().toLowerCase() === form.partyName.trim().toLowerCase());
+                      const opened = openChequePrint({
+                        payee: form.partyName,
+                        date: form.chequeDate || form.entryDate,
+                        amount: Number(form.amount) || 0,
+                        remark: form.remarks,
+                        address: [party?.address, party?.city].filter(Boolean).join(', '),
+                        phone: party?.mobileNumber || ''
+                      });
+                      if (!opened) setError('Allow pop-ups for this site, then print the cheque again.');
+                    }}
+                  >
+                    Print cheque
+                  </button>
+                )}
                 {editingId && form.series === 'BANK RECEIPT' && !isChequeReturnedEntry(form) && (
                   <button
                     type="button"
@@ -1957,16 +1953,17 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
                       setChequeReturnDate(`${now.getFullYear()}-${mm}-${dd}`);
                       setChequeReturnStep('confirm');
                     }}
-                    className="rounded-xl border border-amber-300 bg-amber-50 px-5 py-3 text-sm font-black uppercase tracking-wide text-amber-900"
+                    className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-black uppercase tracking-wide text-amber-900"
                   >
                     Chq Return
                   </button>
                 )}
+                </div>
               </div>
             </section>
           </ErpFormShell>
         ) : (
-          <section className="rounded-3xl border border-gray-100 bg-white p-5 shadow-sm">
+          <section className="min-h-0 flex-1 overflow-auto rounded-3xl border border-gray-100 bg-white p-5 shadow-sm">
             <div className="flex flex-col gap-3 border-b pb-4 md:flex-row md:items-center md:justify-between">
               <div>
                 <h2 className="text-sm font-black uppercase tracking-wide text-gray-900">Bank Register</h2>
