@@ -99,16 +99,18 @@ export function isPurchaseReturn(transactionType) {
   return String(transactionType || '').toUpperCase().includes('PURCHASE RETURN');
 }
 
+/** Two account heads are the same only when the name is the same. "RADHIKA SAREE" is not "RADHIKA SAREE CENTER" or "RADHIKA SAREES". */
+export function sameAccountName(left, right) {
+  const a = String(left || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const b = String(right || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  return Boolean(a) && a === b;
+}
+
 export function matchesPartyName(order, partyName) {
   if (!partyName) return false;
-  const target = partyName.trim().toLowerCase();
-  const candidates = [
-    order.buyerName,
-    order.customer?.organizationName
-  ]
+  return [order.buyerName, order.customer?.organizationName]
     .filter(Boolean)
-    .map(value => String(value).trim().toLowerCase());
-  return candidates.some(name => name === target || name.includes(target) || target.includes(name));
+    .some(name => sameAccountName(name, partyName));
 }
 
 export function calculateOrderDiscountAmount(order) {
@@ -402,10 +404,7 @@ export async function getPaidAmountsByOrderId(prismaClient, userId, options = {}
 }
 
 export function matchesSupplierName(supplierName, partyName) {
-  if (!partyName || !supplierName) return false;
-  const target = partyName.trim().toLowerCase();
-  const source = String(supplierName).trim().toLowerCase();
-  return source === target || source.includes(target) || target.includes(source);
+  return sameAccountName(supplierName, partyName);
 }
 
 function printedBillLabel(value) {

@@ -1,6 +1,6 @@
 import { getAdjustDirection, parseNoteType, printedNoteVoucher } from '../constants/creditDebitNoteTypes.js';
 import { postingSaleOrPurchaseAccount } from '../constants/erpTransactionPostingRules.js';
-import { applyBillRoundOff, daysSince, forEachUniqueBillAllocation, loadAllocationEntries, matchesPartyName, matchesSupplierName, roundMoney } from './orderBilling.js';
+import { applyBillRoundOff, daysSince, forEachUniqueBillAllocation, loadAllocationEntries, matchesPartyName, matchesSupplierName, roundMoney, sameAccountName } from './orderBilling.js';
 
 export function noteLedgerAccount(note) {
   const typed = (note?.purchaseType ? parseNoteType(note.purchaseType) : null)
@@ -138,7 +138,7 @@ async function resolvePartyAliases(prismaClient, userId, partyName, partyType) {
     for (const customer of customers) {
       const org = String(customer.organizationName || '').trim().toLowerCase();
       if (!org) continue;
-      if (org === target || org.includes(target) || target.includes(org)) {
+      if (sameAccountName(org, partyName)) {
         names.add(org);
         customerIds.add(customer.id);
       }
@@ -151,7 +151,7 @@ async function resolvePartyAliases(prismaClient, userId, partyName, partyType) {
     for (const order of orders) {
       const orderName = String(order.customer?.organizationName || order.buyerName || '').trim().toLowerCase();
       if (!orderName) continue;
-      if (orderName === target || orderName.includes(target) || target.includes(orderName)) {
+      if (sameAccountName(orderName, partyName)) {
         names.add(orderName);
         if (order.customer?.id) customerIds.add(order.customer.id);
         if (order.customer?.organizationName) {
@@ -169,7 +169,7 @@ async function resolvePartyAliases(prismaClient, userId, partyName, partyType) {
     for (const supplier of suppliers) {
       const name = String(supplier.name || '').trim().toLowerCase();
       if (!name) continue;
-      if (name === target || name.includes(target) || target.includes(name)) {
+      if (sameAccountName(name, partyName)) {
         names.add(name);
         supplierIds.add(supplier.id);
       }
