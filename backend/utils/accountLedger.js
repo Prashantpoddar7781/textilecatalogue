@@ -1447,6 +1447,8 @@ export async function buildUnifiedPartyLedger(prisma, userId, { partyName, suppl
   const saleCarriesGst = Boolean(saleNominal?.ledger?.length);
   const purchaseGstPool = new Map();
   const droppedVatIds = new Set();
+  const billTds = billTdsBag();
+  const mergedRows = [];
   for (const row of purchaseNominal?.ledger || []) {
     if (!String(row.id || '').includes('-gst-')) continue;
     const credit = Number(row.creditAmount) || 0;
@@ -1458,44 +1460,57 @@ export async function buildUnifiedPartyLedger(prisma, userId, { partyName, suppl
   }
   for (const chunk of chunks) {
     for (const row of chunk.sourceRows || chunk.ledger || []) {
-      // The bill now carries the GST. Drop the imported VAT JV only when this
-      // account already has that GST from the bill (same day, same amount).
-      // A journal the bill does not carry stays. A sales account still drops
-      // every VAT JV once the sale itself is on the account.
-      // The same head can arrive twice (supplier + customer chunks); once a
-      // VAT JV is dropped against the bill GST, do not put it back.
-      if (String(row.transactionType || '').trim().toUpperCase() === 'VAT JV') {
-        if (saleCarriesGst || droppedVatIds.has(row.id)) {
-          droppedVatIds.add(row.id);
-          continue;
-        }
-        const credit = Number(row.creditAmount) || 0;
-        const debit = Number(row.debitAmount) || 0;
-        const side = credit > 0 ? 'C' : 'D';
-        const amount = credit > 0 ? credit : debit;
-        const key = `${calendarDay(row.date)}|${side}|${roundMoney(amount).toFixed(2)}`;
-        const left = purchaseGstPool.get(key) || 0;
-        if (left > 0) {
-          purchaseGstPool.set(key, left - 1);
-          droppedVatIds.add(row.id);
-          continue;
-        }
+      mergedRows.push(row);
+      if (row.sourceType === 'work_receipt_tds' || row.sourceType === 'mill_receipt_tds' || row.sourceType === 'purchase_bill_tds') {
+        billTds.add(name, row.date, row.debitAmount);
       }
-      byId.set(row.id, {
-        id: row.id,
-        sourceType: row.sourceType,
-        sourceId: row.sourceId,
-        isOpeningBalance: Boolean(row.isOpeningBalance),
-        date: row.date,
-        voucherNumber: row.voucherNumber,
-        billNumber: row.billNumber,
-        account: row.account,
-        particulars: row.particulars,
-        remarks: row.remarks,
-        debitAmount: row.debitAmount || 0,
-        creditAmount: row.creditAmount || 0
-      });
     }
+  }
+  for (const row of mergedRows) {
+    // The bill already posts its TDS. The imported TDS journal of the same
+    // day and rupees is that deduction. The supplier book drops it; the
+    // customer book was still adding it, so the screen counted it twice.
+    if (
+      String(row.transactionType || '').trim().toUpperCase() === 'TDS'
+      && billTds.take(name, row.date, row.debitAmount || row.creditAmount)
+    ) continue;
+    // The bill now carries the GST. Drop the imported VAT JV only when this
+    // account already has that GST from the bill (same day, same amount).
+    // A journal the bill does not carry stays. A sales account still drops
+    // every VAT JV once the sale itself is on the account.
+    // The same head can arrive twice (supplier + customer chunks); once a
+    // VAT JV is dropped against the bill GST, do not put it back.
+    if (String(row.transactionType || '').trim().toUpperCase() === 'VAT JV') {
+      if (saleCarriesGst || droppedVatIds.has(row.id)) {
+        droppedVatIds.add(row.id);
+        continue;
+      }
+      const credit = Number(row.creditAmount) || 0;
+      const debit = Number(row.debitAmount) || 0;
+      const side = credit > 0 ? 'C' : 'D';
+      const amount = credit > 0 ? credit : debit;
+      const key = `${calendarDay(row.date)}|${side}|${roundMoney(amount).toFixed(2)}`;
+      const left = purchaseGstPool.get(key) || 0;
+      if (left > 0) {
+        purchaseGstPool.set(key, left - 1);
+        droppedVatIds.add(row.id);
+        continue;
+      }
+    }
+    byId.set(row.id, {
+      id: row.id,
+      sourceType: row.sourceType,
+      sourceId: row.sourceId,
+      isOpeningBalance: Boolean(row.isOpeningBalance),
+      date: row.date,
+      voucherNumber: row.voucherNumber,
+      billNumber: row.billNumber,
+      account: row.account,
+      particulars: row.particulars,
+      remarks: row.remarks,
+      debitAmount: row.debitAmount || 0,
+      creditAmount: row.creditAmount || 0
+    });
   }
 
   const partitioned = partitionLedgerRows(Array.from(byId.values()), { fromDate, toDate });
