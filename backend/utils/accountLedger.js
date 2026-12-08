@@ -1089,6 +1089,21 @@ function nominalHead(seriesName, fallback = '') {
   return String(postingSaleOrPurchaseAccount(seriesName) || fallback || '').trim();
 }
 
+function takePooledGst(pool, date, side, amount) {
+  const key = `${calendarDay(date)}|${side}|${roundMoney(amount).toFixed(2)}`;
+  const left = pool.get(key) || 0;
+  if (left <= 0) return false;
+  pool.set(key, left - 1);
+  return true;
+}
+
+function gstBillToken(value) {
+  const match = String(value || '').toUpperCase().match(/BN\s*([0-9A-Z][0-9A-Z*/.-]*)/);
+  if (match) return match[1].replace(/[^0-9A-Z*/.-]/g, '');
+  const plain = String(value || '').toUpperCase().replace(/\s+/g, '');
+  return plain && plain !== '-' ? plain : '';
+}
+
 function inNominalRange(date, fromDay, toDay) {
   const day = calendarDay(date);
   if (fromDay && day < fromDay) return false;
@@ -1376,6 +1391,216 @@ async function buildPurchaseNominalLedger(prisma, userId, accountName, { fromDat
   return { partyType: 'supplier', partyName: name, ledger: rows };
 }
 
+function isTaxAccountName(accountName) {
+  return /^(IGST|CGST|SGST) A\/C$/i.test(String(accountName || '').trim());
+}
+
+function taxSlice(gst, accountName) {
+  const key = String(accountName || '').trim().toUpperCase();
+  if (key.startsWith('IGST')) return roundMoney(gst?.igst || gst?.igstAmount || 0);
+  if (key.startsWith('CGST')) return roundMoney(gst?.cgst || gst?.cgstAmount || 0);
+  if (key.startsWith('SGST')) return roundMoney(gst?.sgst || gst?.sgstAmount || 0);
+  return 0;
+}
+
+/**
+ * IGST, CGST and SGST are the bill's own tax. A VAT JV of the same day and
+ * rupees is that tax already, and the merge drops it.
+ * A sale credits the tax account. A purchase debits it.
+ */
+async function buildTaxNominalLedger(prisma, userId, accountName, { fromDate, toDate } = {}) {
+  if (!isTaxAccountName(accountName)) return { ledger: [] };
+  const fromDay = fromDate ? calendarDay(fromDate) : '';
+  const toDay = toDate ? calendarDay(toDate) : '';
+  const [orders, bills, notes, works, greys] = await Promise.all([
+    prisma.order.findMany({
+      where: {
+        userId,
+        status: 'completed',
+        AND: [{ OR: [{ transactionType: null }, { transactionType: { not: 'SALES ORDERS' } }] }]
+      },
+      orderBy: [{ orderDate: 'asc' }, { createdAt: 'asc' }]
+    }),
+    prisma.purchaseBill.findMany({
+      where: { userId, status: { not: 'cancelled' } },
+      include: { supplier: { select: { name: true } } },
+      orderBy: [{ billDate: 'asc' }, { createdAt: 'asc' }]
+    }),
+    prisma.creditDebitNote.findMany({
+      where: { userId, status: { not: 'cancelled' }, noteSide: { in: ['sales', 'purchase'] } },
+      orderBy: [{ noteDate: 'asc' }, { createdAt: 'asc' }]
+    }),
+    prisma.workReceipt.findMany({
+      where: { userId, status: { not: 'cancelled' } },
+      orderBy: [{ receiptDate: 'asc' }, { createdAt: 'asc' }]
+    }),
+    prisma.greyPurchase.findMany({
+      where: { userId, status: { not: 'cancelled' } },
+      orderBy: [{ billDate: 'asc' }, { createdAt: 'asc' }]
+    })
+  ]);
+  const rows = [];
+  const push = (row, gst, creditTax) => {
+    const amount = taxSlice(gst, accountName);
+    if (!(amount > 0.001)) return;
+    rows.push({
+      ...row,
+      id: `${row.id}-tax`,
+      sourceType: 'tax_account',
+      debitAmount: creditTax ? 0 : amount,
+      creditAmount: creditTax ? amount : 0
+    });
+  };
+  for (const order of orders) {
+    if (isSalesChallanVoucher(order.transactionType)) continue;
+    const date = order.orderDate || order.createdAt;
+    if (!inNominalRange(date, fromDay, toDay)) continue;
+    const isReturn = isSalesGoodsReturn(order.transactionType);
+    const party = getOrderPartyName(order) || 'Customer';
+    const billNo = printedSaleBill(order);
+    push({
+      id: `tax-sale-${order.id}`,
+      sourceId: order.id,
+      date,
+      voucherNumber: empireVoucherLabel(order.typeBillNumber) || '-',
+      billNumber: billNo,
+      account: 'SALES A/C',
+      particulars: `${party} - ${billNo}`,
+      remarks: `${party} - ${billNo}`
+    }, saleLineGst(order), !isReturn);
+  }
+  for (const bill of bills) {
+    if (isSalesChallanVoucher(bill.transactionType)) continue;
+    const date = bill.billDate || bill.createdAt;
+    if (!inNominalRange(date, fromDay, toDay)) continue;
+    const isReturn = isPurchaseReturn(bill.transactionType);
+    const party = bill.supplier?.name || 'Supplier';
+    const billNo = bill.billNumber || String(bill.typeBillNumber || '-');
+    push({
+      id: `tax-pur-${bill.id}`,
+      sourceId: bill.id,
+      date,
+      voucherNumber: String(bill.typeBillNumber || bill.voucherNumber || '-'),
+      billNumber: billNo,
+      account: bill.purchaseAccount || bill.transactionType || 'PURCHASE',
+      particulars: `${party} - ${billNo}`,
+      remarks: `${party} - ${billNo}`
+    }, bill, isReturn);
+  }
+  for (const note of notes) {
+    const date = note.noteDate || note.createdAt;
+    if (!inNominalRange(date, fromDay, toDay)) continue;
+    const creditNote = note.noteKind === 'credit';
+    // A debit note credits the tax account. A credit note debits it.
+    const creditTax = !creditNote;
+    push({
+      id: `tax-note-${note.id}`,
+      sourceId: note.id,
+      date,
+      voucherNumber: noteLedgerVoucher(note),
+      billNumber: note.noteNumber || String(note.voucherNumber || '-'),
+      account: noteLedgerAccount(note),
+      particulars: `${note.partyName || ''} - ${note.noteNumber || ''}`,
+      remarks: note.remarks || ''
+    }, note, creditTax);
+  }
+  for (const work of works) {
+    if (String(work.transactionType || '').toUpperCase().includes('CHALLAN')) continue;
+    const date = work.receiptDate || work.createdAt;
+    if (!inNominalRange(date, fromDay, toDay)) continue;
+    const billNo = work.billNo || String(work.voucherNo || '-');
+    push({
+      id: `tax-work-${work.id}`,
+      sourceId: work.id,
+      date,
+      voucherNumber: String(work.voucherNo || '-'),
+      billNumber: billNo,
+      account: 'EMBROIDERY JOB CHARGES',
+      particulars: `${work.partyName || ''} - ${billNo}`,
+      remarks: `${work.partyName || ''} - ${billNo}`
+    }, work, false);
+  }
+  for (const grey of greys) {
+    const date = grey.billDate || grey.createdAt;
+    if (!inNominalRange(date, fromDay, toDay)) continue;
+    const billNo = grey.billNo || String(grey.typeBillNumber || '-');
+    push({
+      id: `tax-grey-${grey.id}`,
+      sourceId: grey.id,
+      date,
+      voucherNumber: String(grey.typeBillNumber || '-'),
+      billNumber: billNo,
+      account: 'GREY PURCHASE',
+      particulars: `${grey.partyName || ''} - ${billNo}`,
+      remarks: `${grey.partyName || ''} - ${billNo}`
+    }, grey, false);
+  }
+  return { ledger: rows };
+}
+
+/** A purchase debit note credits this account. A sales credit note debits it. */
+function noteNominalSide(note) {
+  const purchase = note.noteSide === 'purchase';
+  const creditNote = note.noteKind === 'credit';
+  return (purchase && !creditNote) || (!purchase && !creditNote) ? 'credit' : 'debit';
+}
+
+async function buildNoteNominalLedger(prisma, userId, accountName, { fromDate, toDate } = {}) {
+  const name = String(accountName || '').trim();
+  if (!/^DISCOUNT A\/C/i.test(name)) return { ledger: [] };
+  const fromDay = fromDate ? calendarDay(fromDate) : '';
+  const toDay = toDate ? calendarDay(toDate) : '';
+  const notes = await prisma.creditDebitNote.findMany({
+    where: { userId, status: { not: 'cancelled' }, noteSide: { in: ['sales', 'purchase'] } },
+    orderBy: [{ noteDate: 'asc' }, { createdAt: 'asc' }]
+  });
+  const rows = [];
+  for (const note of notes) {
+    const head = String(note.saleAccount || '').trim() || noteLedgerAccount(note);
+    if (!namesMatch(head, name)) continue;
+    const date = note.noteDate || note.createdAt;
+    if (!inNominalRange(date, fromDay, toDay)) continue;
+    const amount = postedNoteAmount(note);
+    if (!(amount > 0)) continue;
+    const credit = noteNominalSide(note) === 'credit';
+    const billNo = note.noteNumber || String(note.voucherNumber || '-');
+    rows.push({
+      id: `note-ac-${note.id}`,
+      sourceType: 'credit_debit_note',
+      sourceId: note.id,
+      date,
+      voucherNumber: noteLedgerVoucher(note),
+      billNumber: billNo,
+      account: note.partyName || '',
+      particulars: `${note.partyName || ''} ${billNo}`,
+      remarks: note.remarks || '',
+      debitAmount: credit ? 0 : amount,
+      creditAmount: credit ? amount : 0
+    });
+    for (const [label, gstAmount] of [
+      ['CGST A/C', note.cgstAmount],
+      ['SGST A/C', note.sgstAmount],
+      ['IGST A/C', note.igstAmount]
+    ]) {
+      if (!(Number(gstAmount) > 0.001)) continue;
+      rows.push({
+        id: `note-gst-${label}-${note.id}`,
+        sourceType: 'note_gst',
+        sourceId: note.id,
+        date,
+        voucherNumber: noteLedgerVoucher(note),
+        billNumber: billNo,
+        account: label,
+        particulars: `${note.partyName || ''} - ${billNo}`,
+        remarks: note.remarks || '',
+        debitAmount: credit ? roundMoney(gstAmount) : 0,
+        creditAmount: credit ? 0 : roundMoney(gstAmount)
+      });
+    }
+  }
+  return { ledger: rows };
+}
+
 export async function buildUnifiedPartyLedger(prisma, userId, { partyName, supplierId, customerId, fromDate, toDate }) {
   const name = String(partyName || '').trim();
   if (!name) return null;
@@ -1428,6 +1653,12 @@ export async function buildUnifiedPartyLedger(prisma, userId, { partyName, suppl
   const purchaseNominal = await buildPurchaseNominalLedger(prisma, userId, name, { fromDate, toDate });
   if (purchaseNominal?.ledger?.length) chunks.push(purchaseNominal);
 
+  const noteNominal = await buildNoteNominalLedger(prisma, userId, name, { fromDate, toDate });
+  if (noteNominal?.ledger?.length) chunks.push(noteNominal);
+
+  const taxNominal = await buildTaxNominalLedger(prisma, userId, name, { fromDate, toDate });
+  if (taxNominal?.ledger?.length) chunks.push(taxNominal);
+
   const emptyResult = {
     partyType: bankBook ? 'bank' : (resolvedSupplierId ? 'supplier' : 'customer'),
     partyName: name,
@@ -1456,15 +1687,25 @@ export async function buildUnifiedPartyLedger(prisma, userId, { partyName, suppl
   const droppedVatIds = new Set();
   const billTds = billTdsBag();
   const mergedRows = [];
-  for (const row of purchaseNominal?.ledger || []) {
-    if (!String(row.id || '').includes('-gst-')) continue;
+  const gstBillKeys = new Set();
+  const poolGst = (row) => {
     const credit = Number(row.creditAmount) || 0;
     const debit = Number(row.debitAmount) || 0;
     const side = credit > 0 ? 'C' : 'D';
     const amount = credit > 0 ? credit : debit;
     const key = `${calendarDay(row.date)}|${side}|${roundMoney(amount).toFixed(2)}`;
     purchaseGstPool.set(key, (purchaseGstPool.get(key) || 0) + 1);
+    const token = gstBillToken(row.billNumber) || gstBillToken(row.particulars);
+    if (token) gstBillKeys.add(`${side}|${token}`);
+  };
+  for (const row of purchaseNominal?.ledger || []) {
+    if (!String(row.id || '').includes('-gst-')) continue;
+    poolGst(row);
   }
+  for (const row of noteNominal?.ledger || []) {
+    if (row.sourceType === 'note_gst') poolGst(row);
+  }
+  for (const row of taxNominal?.ledger || []) poolGst(row);
   for (const chunk of chunks) {
     for (const row of chunk.sourceRows || chunk.ledger || []) {
       mergedRows.push(row);
@@ -1496,13 +1737,29 @@ export async function buildUnifiedPartyLedger(prisma, userId, { partyName, suppl
       const debit = Number(row.debitAmount) || 0;
       const side = credit > 0 ? 'C' : 'D';
       const amount = credit > 0 ? credit : debit;
-      const key = `${calendarDay(row.date)}|${side}|${roundMoney(amount).toFixed(2)}`;
-      const left = purchaseGstPool.get(key) || 0;
-      if (left > 0) {
-        purchaseGstPool.set(key, left - 1);
+      if (takePooledGst(purchaseGstPool, row.date, side, amount)) {
         droppedVatIds.add(row.id);
         continue;
       }
+      // The bill posts its own GST. The VAT JV names that bill (BN23/F) and
+      // can be a paise away, so the amount key does not catch it.
+      const token = gstBillToken(row.remarks) || gstBillToken(row.particulars) || gstBillToken(row.billNumber);
+      if (token && gstBillKeys.has(`${side}|${token}`)) {
+        droppedVatIds.add(row.id);
+        continue;
+      }
+    }
+    // A note already carries its GST. The journal that names the tax account
+    // on the same day and rupees is that GST.
+    if (
+      row.sourceType === 'journal_voucher'
+      && /^(IGST|CGST|SGST) A\/C$/i.test(String(row.account || '').trim())
+    ) {
+      const credit = Number(row.creditAmount) || 0;
+      const debit = Number(row.debitAmount) || 0;
+      const side = credit > 0 ? 'C' : 'D';
+      const amount = credit > 0 ? credit : debit;
+      if (takePooledGst(purchaseGstPool, row.date, side, amount)) continue;
     }
     byId.set(row.id, {
       id: row.id,
