@@ -1420,16 +1420,59 @@ export const ErpSalesPage: React.FC<Props> = ({ onBack, erpSession }) => {
     }
   };
 
+  const copiedSalesBody = (snapshot: unknown) => {
+    const body = { ...(snapshot as Record<string, any>) };
+    delete body.sourceSalesOrderId;
+    delete body.sourceSalesOrderIds;
+    delete body.sourceOrderFormId;
+    const lines = copyLines(body.lineItems).map(line => {
+      const next = { ...line };
+      delete next.sourceSalesOrderId;
+      delete next.sourceChallanId;
+      delete next.sourceAllocations;
+      delete next.sourceKind;
+      return next;
+    });
+    return { ...body, lineItems: lines };
+  };
+
   const pasteCopiedEntry = async (snapshot: unknown) => {
-    const body = snapshot as Record<string, any>;
-    const lines = copyLines(body.lineItems);
+    const body = copiedSalesBody(snapshot);
     if (isSalesOrder) {
       const { orderNo: _orderNo, ...rest } = body;
-      const result = await salesOrdersApi.create({ ...rest, lineItems: lines });
+      const result = await salesOrdersApi.create({ ...rest, lineItems: body.lineItems });
       window.location.href = `/erp/sales?edit=${result.order.id}&kind=order`;
       return;
     }
-    const result = await salesOrdersApi.createBill({ ...body, lineItems: lines });
+    const result = await salesOrdersApi.createBill(body);
+    window.location.href = `/erp/sales?edit=${result.bill.id}&kind=bill`;
+  };
+
+  const applyCopiedHere = async (snapshot: unknown) => {
+    const body = copiedSalesBody(snapshot);
+    if (isSalesOrder) {
+      const orderId = editId && (editKind === 'order' || !editKind) ? editId : '';
+      const { orderNo: _orderNo, ...rest } = body;
+      if (orderId) {
+        await salesOrdersApi.update(orderId, { ...rest, lineItems: body.lineItems, orderNo: toNum(orderNo) });
+        window.location.href = `/erp/sales?edit=${orderId}&kind=order`;
+        return;
+      }
+      const result = await salesOrdersApi.create({
+        ...rest,
+        lineItems: body.lineItems,
+        orderNo: toNum(orderNo || nextOrderNo)
+      });
+      window.location.href = `/erp/sales?edit=${result.order.id}&kind=order`;
+      return;
+    }
+    const billId = editId && editKind === 'bill' ? editId : '';
+    if (billId) {
+      await salesOrdersApi.updateBill(billId, body);
+      window.location.href = `/erp/sales?edit=${billId}&kind=bill`;
+      return;
+    }
+    const result = await salesOrdersApi.createBill(body);
     window.location.href = `/erp/sales?edit=${result.bill.id}&kind=bill`;
   };
 
@@ -1612,6 +1655,7 @@ export const ErpSalesPage: React.FC<Props> = ({ onBack, erpSession }) => {
             },
             save: () => handleSave({ stay: true }),
             paste: pasteCopiedEntry,
+            applyHere: applyCopiedHere,
             onError: message => setError(message)
           }}
         >
