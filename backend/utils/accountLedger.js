@@ -32,6 +32,12 @@ import {
 } from '../constants/bankCashSeries.js';
 import { matchesNoteParty, noteLedgerAccount, noteLedgerVoucher } from './creditDebitNotes.js';
 
+/** A sales challan is not a purchase. An advance challan is adjusted on the bank receipt. */
+function isSalesChallanVoucher(transactionType) {
+  const type = String(transactionType || '').toUpperCase();
+  return type.includes('SALES') && type.includes('CHALLAN');
+}
+
 /**
  * Series XX is Empire's memo of cash the bank receipt or bank payment already
  * posted. UNADJ PAYMENT rows (`[E:XX:]`, bill `589 B` / `28B`) are that memo.
@@ -1167,6 +1173,7 @@ async function buildPurchaseNominalLedger(prisma, userId, accountName, { fromDat
   const rows = [];
   for (const bill of bills) {
     if (isCommissionPurchase(bill.transactionType)) continue;
+    if (isSalesChallanVoucher(bill.transactionType)) continue;
     let cgst = Number(bill.cgstAmount) || 0;
     let sgst = Number(bill.sgstAmount) || 0;
     let igst = Number(bill.igstAmount) || 0;
@@ -1706,6 +1713,7 @@ export async function buildCompanySelfLedger(prisma, userId, { fromDate, toDate 
   }
 
   for (const bill of purchaseBills) {
+    if (isSalesChallanVoucher(bill.transactionType)) continue;
     if (pushCommissionBillRows(rawEntries, bill, paidByBill, bill.supplier?.name || '', { asCompany: true })) continue;
     const amount = postedPurchaseAmount(bill);
     if (amount <= 0) continue;
@@ -2189,7 +2197,10 @@ export async function buildSupplierLedger(prisma, userId, supplierId, options = 
   const supplier = await prisma.supplier.findFirst({
     where: { id: supplierId, userId },
     include: {
-      purchaseBills: { orderBy: [{ billDate: 'asc' }, { createdAt: 'asc' }] }
+      purchaseBills: {
+        where: { status: { not: 'cancelled' } },
+        orderBy: [{ billDate: 'asc' }, { createdAt: 'asc' }]
+      }
     }
   });
 
@@ -2220,6 +2231,7 @@ export async function buildSupplierLedger(prisma, userId, supplierId, options = 
   const rawEntries = [];
 
   for (const bill of supplier.purchaseBills) {
+    if (isSalesChallanVoucher(bill.transactionType)) continue;
     if (pushCommissionBillRows(rawEntries, bill, paidByBill, supplier.name)) continue;
     const amount = postedPurchaseAmount(bill);
     if (amount <= 0) continue;
