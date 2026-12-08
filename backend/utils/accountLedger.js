@@ -1601,6 +1601,47 @@ async function buildNoteNominalLedger(prisma, userId, accountName, { fromDate, t
   return { ledger: rows };
 }
 
+/** A 194Q debit note credits TDS PAYABLE A/C (194Q). A 194Q credit note debits TDS RECEIVABLE A/C (194Q). */
+async function buildTdsNominalLedger(prisma, userId, accountName, { fromDate, toDate } = {}) {
+  const name = String(accountName || '').trim();
+  const payable194 = namesMatch(name, 'TDS PAYABLE A/C (194Q)');
+  const receivable194 = namesMatch(name, 'TDS RECEIVABLE A/C (194Q)');
+  if (!payable194 && !receivable194) return { ledger: [] };
+  const fromDay = fromDate ? calendarDay(fromDate) : '';
+  const toDay = toDate ? calendarDay(toDate) : '';
+  const rows = [];
+  if (payable194 || receivable194) {
+    const notes = await prisma.creditDebitNote.findMany({
+      where: { userId, status: { not: 'cancelled' }, noteSide: 'tds' },
+      orderBy: [{ noteDate: 'asc' }, { createdAt: 'asc' }]
+    });
+    for (const note of notes) {
+      const head = noteLedgerAccount(note);
+      if (!namesMatch(head, name)) continue;
+      const date = note.noteDate || note.createdAt;
+      if (!inNominalRange(date, fromDay, toDay)) continue;
+      const amount = postedNoteAmount(note);
+      if (!(amount > 0)) continue;
+      const credit = note.noteKind === 'debit';
+      const billNo = note.noteNumber || String(note.voucherNumber || '-');
+      rows.push({
+        id: `tds-note-${note.id}`,
+        sourceType: 'credit_debit_note',
+        sourceId: note.id,
+        date,
+        voucherNumber: noteLedgerVoucher(note),
+        billNumber: billNo,
+        account: note.partyName || '',
+        particulars: `${note.partyName || ''} ${billNo}`,
+        remarks: note.remarks || '',
+        debitAmount: credit ? 0 : amount,
+        creditAmount: credit ? amount : 0
+      });
+    }
+  }
+  return { ledger: rows };
+}
+
 export async function buildUnifiedPartyLedger(prisma, userId, { partyName, supplierId, customerId, fromDate, toDate }) {
   const name = String(partyName || '').trim();
   if (!name) return null;
@@ -1659,6 +1700,9 @@ export async function buildUnifiedPartyLedger(prisma, userId, { partyName, suppl
   const taxNominal = await buildTaxNominalLedger(prisma, userId, name, { fromDate, toDate });
   if (taxNominal?.ledger?.length) chunks.push(taxNominal);
 
+  const tdsNominal = await buildTdsNominalLedger(prisma, userId, name, { fromDate, toDate });
+  if (tdsNominal?.ledger?.length) chunks.push(tdsNominal);
+
   const emptyResult = {
     partyType: bankBook ? 'bank' : (resolvedSupplierId ? 'supplier' : 'customer'),
     partyName: name,
@@ -1710,7 +1754,7 @@ export async function buildUnifiedPartyLedger(prisma, userId, { partyName, suppl
     for (const row of chunk.sourceRows || chunk.ledger || []) {
       mergedRows.push(row);
       if (row.sourceType === 'work_receipt_tds' || row.sourceType === 'mill_receipt_tds' || row.sourceType === 'purchase_bill_tds') {
-        billTds.add(name, row.date, row.debitAmount);
+        billTds.add(name, row.date, row.debitAmount || row.creditAmount);
       }
     }
   }
