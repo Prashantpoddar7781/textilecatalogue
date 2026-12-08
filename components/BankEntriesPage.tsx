@@ -1341,12 +1341,28 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
 
   const pasteCopiedEntry = async (snapshot: unknown) => {
     const body = snapshot as Record<string, any>;
-    const next = await bankEntriesApi.getNextVoucher(body.transactionType);
+    const series = normalizeBankCashSeries(form.series || form.transactionType || body.transactionType);
+    const next = await bankEntriesApi.getNextVoucher(series);
     const created = await bankEntriesApi.create({
       ...body,
+      series,
+      transactionType: series,
       voucherNumber: next.voucherNumber
     } as any);
     window.location.href = `/erp/bank?edit=${created.entry.id}`;
+  };
+
+  const applyCopiedHere = async (snapshot: unknown) => {
+    if (!editingId) {
+      await pasteCopiedEntry(snapshot);
+      return;
+    }
+    const body = { ...(snapshot as Record<string, any>) };
+    delete body.voucherNumber;
+    delete body.id;
+    const series = normalizeBankCashSeries(form.series || form.transactionType);
+    await bankEntriesApi.update(editingId, { ...body, series, transactionType: series } as any);
+    window.location.href = `/erp/bank?edit=${editingId}`;
   };
 
   const deleteEntry = async (entry: BankEntry) => {
@@ -1451,6 +1467,7 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
               },
               save: () => saveEntry({ stay: true }),
               paste: pasteCopiedEntry,
+              applyHere: applyCopiedHere,
               onError: message => setError(message)
             }}
           >

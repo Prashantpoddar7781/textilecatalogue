@@ -630,10 +630,24 @@ export const ErpPurchasePage: React.FC<Props> = ({ onBack, erpSession }) => {
     }
   };
 
-  const pasteCopiedEntry = async (snapshot: unknown) => {
+  const copiedPurchaseBody = (snapshot: unknown) => {
     const body = snapshot as Record<string, any>;
-    const result = await purchasesApi.createEntry({ ...body, lineItems: copyLines(body.lineItems) });
+    return { ...body, transactionType, lineItems: copyLines(body.lineItems) };
+  };
+
+  const pasteCopiedEntry = async (snapshot: unknown) => {
+    const result = await purchasesApi.createEntry(copiedPurchaseBody(snapshot));
     window.location.href = `/erp/purchase?edit=${result.bill.id}`;
+  };
+
+  const applyCopiedHere = async (snapshot: unknown) => {
+    const body = copiedPurchaseBody(snapshot);
+    if (editId) {
+      await purchasesApi.updateEntry(editId, body);
+      window.location.href = `/erp/purchase?edit=${editId}`;
+      return;
+    }
+    await pasteCopiedEntry(snapshot);
   };
 
   const deleteDocument = async () => {
@@ -675,7 +689,8 @@ export const ErpPurchasePage: React.FC<Props> = ({ onBack, erpSession }) => {
           onSave={() => void handleSave()}
           saving={saving}
           entryCopy={{
-            key: transactionType,
+            key: 'purchase',
+            accepts: ['purchase', 'FINISH PURCHASE', 'FINISH PURCHASE RETURN'],
             label: `${transactionType} ${formatSeriesBillNumber(transactionType, typeBillNumber) || ''}`.trim(),
             saved: Boolean(editId || heldId.current),
             canCopy: () => Boolean(partyName.trim() && sharedPayload().lineItems.length),
@@ -685,6 +700,7 @@ export const ErpPurchasePage: React.FC<Props> = ({ onBack, erpSession }) => {
             },
             save: () => handleSave({ stay: true }),
             paste: pasteCopiedEntry,
+            applyHere: applyCopiedHere,
             onError: message => setError(message)
           }}
         >

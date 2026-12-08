@@ -423,6 +423,16 @@ export const GreyPurchaseReturnPage: React.FC<Props> = ({ onBack, erpSession }) 
     window.location.href = `/erp/grey-purchase-return?edit=${created.entry.id}`;
   };
 
+  const applyCopiedHere = async (snapshot: unknown) => {
+    const body = omitCopyFields(snapshot as Record<string, unknown>, ['voucherNo', 'challanNo']);
+    if (!editId) {
+      await pasteCopiedEntry(snapshot);
+      return;
+    }
+    await greyPurchaseReturnsApi.update(editId, body);
+    window.location.href = `/erp/grey-purchase-return?edit=${editId}`;
+  };
+
   const deleteDocument = async () => {
     if (!editId) return;
     try {
@@ -471,6 +481,7 @@ export const GreyPurchaseReturnPage: React.FC<Props> = ({ onBack, erpSession }) 
               capture: () => buildPayload(),
               save: () => handleSave({ stay: true }),
               paste: pasteCopiedEntry,
+              applyHere: applyCopiedHere,
               onError: message => setError(message)
             }}
           >

@@ -386,6 +386,15 @@ export const JournalVoucherPage: React.FC<Props> = ({ onBack, erpSession }) => {
     window.location.href = `/erp/journal?edit=${voucher.id}`;
   };
 
+  const applyCopiedHere = async (snapshot: unknown) => {
+    if (!editingId) {
+      await pasteCopiedEntry(snapshot);
+      return;
+    }
+    await journalVouchersApi.update(editingId, snapshot as Record<string, unknown>);
+    window.location.href = `/erp/journal?edit=${editingId}`;
+  };
+
   const deleteDocument = async () => {
     if (!editingId) return;
     try {
@@ -441,6 +450,7 @@ export const JournalVoucherPage: React.FC<Props> = ({ onBack, erpSession }) => {
                   capture: () => journalPayload(),
                   save: () => save({ stay: true }),
                   paste: pasteCopiedEntry,
+                  applyHere: applyCopiedHere,
                   onError: message => setError(message)
                 }}
               >

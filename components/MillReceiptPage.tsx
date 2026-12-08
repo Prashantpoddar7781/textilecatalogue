@@ -831,7 +831,7 @@ export const MillReceiptPage: React.FC<Props> = ({ onBack, erpSession }) => {
     }
   };
 
-  const pasteCopiedEntry = async (snapshot: unknown) => {
+  const copiedMillBody = (snapshot: unknown) => {
     const body = omitCopyFields(snapshot as Record<string, unknown>, ['voucherNo']);
     const lines = Array.isArray((body as { lines?: unknown[] }).lines)
       ? ((body as { lines: Record<string, any>[] }).lines).map(line => {
@@ -839,7 +839,11 @@ export const MillReceiptPage: React.FC<Props> = ({ onBack, erpSession }) => {
         return rest;
       })
       : [];
-    const saved = await millReceiptsApi.saveBatch({ ...body, lines });
+    return { ...body, lines };
+  };
+
+  const pasteCopiedEntry = async (snapshot: unknown) => {
+    const saved = await millReceiptsApi.saveBatch(copiedMillBody(snapshot));
     const id = saved.entries?.[0]?.id;
     if (!id) throw new Error('Could not open the copied mill receipt.');
     window.location.href = `/erp/mill-receipt?edit=${id}`;

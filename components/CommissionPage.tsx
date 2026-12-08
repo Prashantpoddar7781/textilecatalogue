@@ -161,6 +161,15 @@ export const CommissionPage: React.FC<Props> = ({ onBack, erpSession }) => {
     window.location.href = `/erp/commission?edit=${result.bill.id}`;
   };
 
+  const applyCopiedHere = async (snapshot: unknown) => {
+    if (!editId) {
+      await pasteCopiedEntry(snapshot);
+      return;
+    }
+    await commissionsApi.update(editId, snapshot as Record<string, unknown>);
+    window.location.href = `/erp/commission?edit=${editId}`;
+  };
+
   const deleteDocument = async () => {
     if (!editId) return;
     try {
@@ -195,6 +204,7 @@ export const CommissionPage: React.FC<Props> = ({ onBack, erpSession }) => {
             capture: () => commissionBody(),
             save: () => save({ stay: true }),
             paste: pasteCopiedEntry,
+            applyHere: applyCopiedHere,
             onError: message => setError(message)
           }}
         >

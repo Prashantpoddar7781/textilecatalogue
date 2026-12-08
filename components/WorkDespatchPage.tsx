@@ -414,14 +414,25 @@ export const WorkDespatchPage: React.FC<Props> = ({ onBack, erpSession }) => {
     }
   };
 
-  const pasteCopiedEntry = async (snapshot: unknown) => {
+  const copiedDespatchBody = (snapshot: unknown) => {
     const body = snapshot as Record<string, any>;
     const { challanNo: _challan, ...rest } = body;
-    const created = await workDespatchesApi.create({
-      ...rest,
-      lineItems: copyLines(rest.lineItems)
-    });
+    return { ...rest, transactionType, lineItems: copyLines(rest.lineItems) };
+  };
+
+  const pasteCopiedEntry = async (snapshot: unknown) => {
+    const created = await workDespatchesApi.create(copiedDespatchBody(snapshot));
     window.location.href = `/erp/work-despatch?edit=${created.entry.id}`;
+  };
+
+  const applyCopiedHere = async (snapshot: unknown) => {
+    const body = copiedDespatchBody(snapshot);
+    if (editId) {
+      await workDespatchesApi.update(editId, body);
+      window.location.href = `/erp/work-despatch?edit=${editId}`;
+      return;
+    }
+    await pasteCopiedEntry(snapshot);
   };
 
   const deleteDocument = async () => {
@@ -464,7 +475,8 @@ export const WorkDespatchPage: React.FC<Props> = ({ onBack, erpSession }) => {
           onSave={() => void handleSave()}
           saving={saving}
           entryCopy={{
-            key: transactionType,
+            key: 'work-despatch',
+            accepts: ['work-despatch', transactionType, ...transactionTypes],
             label: `${transactionType} ${challanNo || ''}`.trim(),
             saved: Boolean(editId || heldId.current),
             canCopy: () => Boolean(partyName.trim() && buildPayload().validLines.length),
@@ -475,6 +487,7 @@ export const WorkDespatchPage: React.FC<Props> = ({ onBack, erpSession }) => {
             },
             save: () => handleSave({ stay: true }),
             paste: pasteCopiedEntry,
+            applyHere: applyCopiedHere,
             onError: message => setError(message)
           }}
         >

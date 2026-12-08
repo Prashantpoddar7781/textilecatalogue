@@ -379,10 +379,23 @@ export const GreyDispatchPage: React.FC<Props> = ({ onBack, erpSession }) => {
     }
   };
 
+  const copiedDispatchBody = (snapshot: unknown) => ({
+    ...omitCopyFields(snapshot as Record<string, unknown>, ['challanNo', 'srNo']),
+    transactionType
+  });
+
   const pasteCopiedEntry = async (snapshot: unknown) => {
-    const body = omitCopyFields(snapshot as Record<string, unknown>, ['challanNo', 'srNo']);
-    const created = await greyDispatchesApi.create(body);
+    const created = await greyDispatchesApi.create(copiedDispatchBody(snapshot));
     window.location.href = `/erp/grey-dispatch?edit=${created.entry.id}`;
+  };
+
+  const applyCopiedHere = async (snapshot: unknown) => {
+    if (!editId) {
+      await pasteCopiedEntry(snapshot);
+      return;
+    }
+    await greyDispatchesApi.update(editId, copiedDispatchBody(snapshot));
+    window.location.href = `/erp/grey-dispatch?edit=${editId}`;
   };
 
   const deleteDocument = async () => {
@@ -426,13 +439,15 @@ export const GreyDispatchPage: React.FC<Props> = ({ onBack, erpSession }) => {
             saving={saving}
             className="space-y-4"
             entryCopy={{
-              key: transactionType,
+              key: 'grey-dispatch',
+              accepts: ['grey-dispatch', 'PROCESS', 'REPROCESS', transactionType],
               label: `${transactionType} ${challanNo || ''}`.trim(),
               saved: Boolean((isEditMode && editId) || heldId.current),
               canCopy: () => Boolean(greyPurchaseId && millName.trim() && toNum(despMts) > 0),
               capture: () => buildPayload(),
               save: () => handleSave({ stay: true }),
               paste: pasteCopiedEntry,
+              applyHere: applyCopiedHere,
               onError: message => setError(message)
             }}
           >

@@ -594,11 +594,30 @@ export const CreditDebitNotePage: React.FC<Props> = ({ noteType: initialNoteType
     }
   };
 
+  const copiedNoteBody = (snapshot: unknown) => omitCopyFields(
+    {
+      ...(snapshot as Record<string, unknown>),
+      noteType: noteType.value,
+      saleAccount: saleOrPurAccount || (snapshot as Record<string, unknown>).saleAccount
+    },
+    ['noteNumber', 'voucherNumber', 'id']
+  );
+
   const pasteCopiedEntry = async (snapshot: unknown) => {
-    const body = omitCopyFields(snapshot as Record<string, unknown>, ['noteNumber', 'voucherNumber']);
-    const { note } = await creditDebitNotesApi.create(body);
+    const { note } = await creditDebitNotesApi.create(copiedNoteBody(snapshot));
     const url = new URL(window.location.href);
     url.searchParams.set('edit', note.id);
+    window.location.href = `${url.pathname}?${url.searchParams.toString()}`;
+  };
+
+  const applyCopiedHere = async (snapshot: unknown) => {
+    if (!editingId) {
+      await pasteCopiedEntry(snapshot);
+      return;
+    }
+    await creditDebitNotesApi.update(editingId, copiedNoteBody(snapshot));
+    const url = new URL(window.location.href);
+    url.searchParams.set('edit', editingId);
     window.location.href = `${url.pathname}?${url.searchParams.toString()}`;
   };
 
@@ -703,13 +722,15 @@ export const CreditDebitNotePage: React.FC<Props> = ({ noteType: initialNoteType
             onSave={() => { void saveNote(); }}
             saving={saving}
             entryCopy={{
-              key: noteType.value,
+              key: 'credit-debit-note',
+              accepts: ['credit-debit-note', ...CREDIT_DEBIT_NOTE_TYPES.map(type => type.value)],
               label: `${noteType.label} ${voucherNumber || ''}`.trim(),
               saved: Boolean(editingId),
               canCopy: () => Boolean(partyName.trim() && toNum(grossAmount) > 0),
               capture: () => notePayload(),
               save: () => saveNote({ stay: true }),
               paste: pasteCopiedEntry,
+              applyHere: applyCopiedHere,
               onError: message => setError(message)
             }}
           >

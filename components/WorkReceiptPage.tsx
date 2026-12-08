@@ -1172,13 +1172,28 @@ export const WorkReceiptPage: React.FC<Props> = ({ onBack, erpSession }) => {
     }
   };
 
-  const pasteCopiedEntry = async (snapshot: unknown) => {
+  const copiedReceiptBody = (snapshot: unknown) => {
     const body = omitCopyFields(snapshot as Record<string, unknown>, ['voucherNo']);
-    const created = await workReceiptsApi.create({
+    return {
       ...body,
+      transactionType,
       lineItems: copyLines((body as { lineItems?: Record<string, any>[] }).lineItems)
-    });
+    };
+  };
+
+  const pasteCopiedEntry = async (snapshot: unknown) => {
+    const created = await workReceiptsApi.create(copiedReceiptBody(snapshot));
     window.location.href = `/erp/work-receipt?edit=${created.entry.id}`;
+  };
+
+  const applyCopiedHere = async (snapshot: unknown) => {
+    const body = copiedReceiptBody(snapshot);
+    if (editId) {
+      await workReceiptsApi.update(editId, body);
+      window.location.href = `/erp/work-receipt?edit=${editId}`;
+      return;
+    }
+    await pasteCopiedEntry(snapshot);
   };
 
   const deleteDocument = async () => {
@@ -1223,7 +1238,8 @@ export const WorkReceiptPage: React.FC<Props> = ({ onBack, erpSession }) => {
           onSave={() => void handleSave()}
           saving={saving}
           entryCopy={{
-            key: transactionType,
+            key: 'work-receipt',
+            accepts: ['work-receipt', transactionType, ...transactionTypes],
             label: `${transactionType} ${voucherNo || ''}`.trim(),
             saved: Boolean(editId || heldId.current),
             canCopy: () => Boolean(partyName.trim() && lines.some(line => toNum(line.pcs) > 0 || toNum(line.amount) > 0 || toNum(line.mtsQty) > 0)),
@@ -1233,6 +1249,7 @@ export const WorkReceiptPage: React.FC<Props> = ({ onBack, erpSession }) => {
             },
             save: () => handleSave({ stay: true }),
             paste: pasteCopiedEntry,
+            applyHere: applyCopiedHere,
             onError: message => setError(message)
           }}
         >

@@ -564,14 +564,24 @@ export const GreyPurchasePage: React.FC<Props> = ({ onBack, erpSession }) => {
     }
   };
 
-  const pasteCopiedEntry = async (snapshot: unknown) => {
+  const copiedGreyBody = (snapshot: unknown) => {
     const body = snapshot as Record<string, any>;
     const { typeBillNumber: _voucher, srNo: _sr, ...rest } = body;
-    const created = await greyPurchasesApi.create({
-      ...rest,
-      lineItems: copyLines(rest.lineItems)
-    });
+    return { ...rest, lineItems: copyLines(rest.lineItems) };
+  };
+
+  const pasteCopiedEntry = async (snapshot: unknown) => {
+    const created = await greyPurchasesApi.create(copiedGreyBody(snapshot));
     window.location.href = `/erp/grey-purchase?edit=${created.entry.id}`;
+  };
+
+  const applyCopiedHere = async (snapshot: unknown) => {
+    if (!editId) {
+      await pasteCopiedEntry(snapshot);
+      return;
+    }
+    await greyPurchasesApi.update(editId, copiedGreyBody(snapshot));
+    window.location.href = `/erp/grey-purchase?edit=${editId}`;
   };
 
   const deleteDocument = async () => {
@@ -631,6 +641,7 @@ export const GreyPurchasePage: React.FC<Props> = ({ onBack, erpSession }) => {
               },
               save: () => handleSave({ stay: true }),
               paste: pasteCopiedEntry,
+              applyHere: applyCopiedHere,
               onError: message => setError(message)
             }}
           >

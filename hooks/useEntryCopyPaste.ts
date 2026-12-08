@@ -3,8 +3,13 @@ import { useEffect, useRef, useState } from 'react';
 const STORAGE_KEY = 'erp-entry-copy';
 
 export interface EntryCopyController {
-  /** Same series only. A sales challan does not paste onto a purchase. */
+  /**
+   * Same screen only. Every sales type shares `sales`, so a sale bill can paste
+   * onto a sales order or a challan. A sales entry does not paste onto a purchase.
+   */
   key: string;
+  /** Older copies and the other types on this screen. */
+  accepts?: string[];
   label: string;
   /** The voucher on screen already has a saved id. */
   saved: boolean;
@@ -64,6 +69,11 @@ export function sameEntryLabel(left: string, right: string) {
 export function pastePlan(storedLabel: string, currentLabel: string, saved: boolean, hasApplyHere: boolean) {
   if (sameEntryLabel(storedLabel, currentLabel)) return saved ? 'next' : 'save-then-next';
   return hasApplyHere ? 'here' : 'next';
+}
+
+export function acceptsCopiedEntry(api: { key: string; accepts?: string[] }, storedKey: string) {
+  if (storedKey === api.key) return true;
+  return Boolean(api.accepts?.includes(storedKey));
 }
 
 function textIsSelected(target: EventTarget | null) {
@@ -133,7 +143,7 @@ export function useEntryCopyPaste(
 
       const arm = () => {
         const stored = readEntryCopy();
-        if (!stored || stored.key !== api.key) return;
+        if (!stored || !acceptsCopiedEntry(api, stored.key)) return;
         const plan = pastePlan(stored.label, api.label, api.saved, Boolean(api.applyHere));
         // Already saved, or the next voucher is already open: paste now.
         // Still on an unsaved voucher: ask to save, then paste onto the next number.
@@ -163,7 +173,7 @@ export function useEntryCopyPaste(
         return;
       }
       const stored = readEntryCopy();
-      if (!stored || stored.key !== api.key) return;
+      if (!stored || !acceptsCopiedEntry(api, stored.key)) return;
       event.preventDefault();
       event.stopPropagation();
       arm();
@@ -181,7 +191,7 @@ export function useEntryCopyPaste(
     const api = current.current;
     if (!api || busyRef.current) return;
     const stored = readEntryCopy();
-    if (!stored || stored.key !== api.key) {
+    if (!stored || !acceptsCopiedEntry(api, stored.key)) {
       setStep(null);
       return;
     }

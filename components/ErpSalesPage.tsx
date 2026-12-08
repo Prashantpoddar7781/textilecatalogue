@@ -1425,6 +1425,11 @@ export const ErpSalesPage: React.FC<Props> = ({ onBack, erpSession }) => {
     delete body.sourceSalesOrderId;
     delete body.sourceSalesOrderIds;
     delete body.sourceOrderFormId;
+    delete body.orderNo;
+    delete body.typeBillNumber;
+    delete body.invoiceNumber;
+    // The voucher that opens is the type on screen, not the type that was copied.
+    body.transactionType = transactionType;
     const lines = copyLines(body.lineItems).map(line => {
       const next = { ...line };
       delete next.sourceSalesOrderId;
@@ -1645,7 +1650,8 @@ export const ErpSalesPage: React.FC<Props> = ({ onBack, erpSession }) => {
           onSave={() => void handleSave()}
           saving={saving}
           entryCopy={{
-            key: transactionType,
+            key: 'sales',
+            accepts: ['sales', ...salesTypes],
             label: `${transactionType} ${isSalesOrder ? (orderNo || '') : (plainBillNo(typeBillNumber) || '')}`.trim(),
             saved: Boolean((editId && (isSalesOrder ? editKind !== 'bill' : editKind === 'bill')) || heldId.current),
             canCopy: () => Boolean(partyName.trim() && sharedPayload().lineItems.length),

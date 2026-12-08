@@ -232,9 +232,23 @@ export const TdsNotePage: React.FC<Props> = ({ onBack, erpSession }) => {
     }
   };
 
+  const copiedTdsBody = (snapshot: unknown) => ({
+    ...(snapshot as Record<string, unknown>),
+    noteType: noteType.value
+  });
+
   const pasteCopiedEntry = async (snapshot: unknown) => {
-    const { note } = await creditDebitNotesApi.create(snapshot as Record<string, unknown>);
+    const { note } = await creditDebitNotesApi.create(copiedTdsBody(snapshot));
     window.location.href = `/erp/notes/tds?edit=${note.id}`;
+  };
+
+  const applyCopiedHere = async (snapshot: unknown) => {
+    if (!editingId) {
+      await pasteCopiedEntry(snapshot);
+      return;
+    }
+    await creditDebitNotesApi.update(editingId, copiedTdsBody(snapshot));
+    window.location.href = `/erp/notes/tds?edit=${editingId}`;
   };
 
   const openNote = (note: CreditDebitNote) => {
@@ -267,13 +281,15 @@ export const TdsNotePage: React.FC<Props> = ({ onBack, erpSession }) => {
             onSave={() => { void save(); }}
             saving={saving}
             entryCopy={{
-              key: noteType.value,
+              key: 'tds-note',
+              accepts: ['tds-note', ...TDS_NOTE_TYPES.map(type => type.value)],
               label: `${noteType.label} ${voucherText || noteNumber || ''}`.trim(),
               saved: Boolean(editingId),
               canCopy: () => Boolean(partyName.trim() && base > 0),
               capture: () => noteBody(),
               save: () => save({ stay: true }),
               paste: pasteCopiedEntry,
+              applyHere: applyCopiedHere,
               onError: message => setError(message)
             }}
           >
