@@ -36,8 +36,8 @@ export async function loadImageForCanvas(src: string, designId?: string): Promis
 }
 
 async function fetchShareImageObjectUrl(src: string, designId?: string): Promise<string> {
-  if (!src) throw new Error('Missing image source');
   if (src.startsWith('data:') || src.startsWith('blob:')) return src;
+  if (!src && !designId) throw new Error('Missing image source');
 
   const token = typeof localStorage !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
@@ -88,4 +88,35 @@ function decodeImageElement(src: string): Promise<HTMLImageElement> {
     img.onerror = () => reject(new Error('Image source failed to load'));
     img.src = src;
   });
+}
+
+/** JPEG data URL, letterboxed to a 3:4 card, ready to embed in the order-form PDF. */
+export async function imageSrcToJpegDataUrl(src?: string | null, designId?: string | null): Promise<string | null> {
+  const raw = String(src || '');
+  if (!raw && !designId) return null;
+  let objectUrl = '';
+  try {
+    objectUrl = await fetchShareImageObjectUrl(raw, designId || undefined);
+    const img = await decodeImageElement(objectUrl);
+    const boxW = 360;
+    const boxH = 480;
+    const canvas = document.createElement('canvas');
+    canvas.width = boxW;
+    canvas.height = boxH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return raw.startsWith('data:image') ? raw : null;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, boxW, boxH);
+    const width = img.naturalWidth || img.width || 1;
+    const height = img.naturalHeight || img.height || 1;
+    const scale = Math.min(boxW / width, boxH / height);
+    const dw = width * scale;
+    const dh = height * scale;
+    ctx.drawImage(img, (boxW - dw) / 2, (boxH - dh) / 2, dw, dh);
+    return canvas.toDataURL('image/jpeg', 0.85);
+  } catch {
+    return raw.startsWith('data:image') ? raw : null;
+  } finally {
+    if (objectUrl.startsWith('blob:')) URL.revokeObjectURL(objectUrl);
+  }
 }

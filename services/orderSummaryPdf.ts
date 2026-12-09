@@ -3,6 +3,7 @@ import { Order } from '../types';
 import { downloadBlob, isNativeAndroid, shareFileNative } from './nativeApp';
 
 export interface OrderSummaryLine {
+  designId?: string | null;
   designCode?: string | null;
   designName?: string | null;
   fabric?: string | null;
@@ -58,48 +59,71 @@ function tryAddImage(doc: jsPDF, dataUrl: string | null | undefined, x: number, 
   }
 }
 
+async function withEmbeddedDesigns(input: OrderSummaryPdfInput): Promise<OrderSummaryPdfInput> {
+  const { imageSrcToJpegDataUrl } = await import('./designMedia');
+  const orderLines = await Promise.all(input.orderLines.map(async (line) => {
+    const image = await imageSrcToJpegDataUrl(line.image, line.designId);
+    return { ...line, image };
+  }));
+  return { ...input, orderLines };
+}
+
 export function buildOrderSummaryPdf(input: OrderSummaryPdfInput): jsPDF {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const margin = 12;
   const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
   const contentWidth = pageWidth - margin * 2;
-  let y = 14;
+  let y = 12;
 
-  const addPageIfNeeded = (height = 10) => {
-    if (y + height > 282) {
+  const addPageIfNeeded = (height: number) => {
+    if (y + height > pageHeight - 12) {
       doc.addPage();
-      y = 14;
+      y = 12;
     }
   };
 
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(13);
+  const leftWidth = contentWidth * 0.56;
+  const firmLines = input.firmName ? doc.splitTextToSize(`Firm: ${input.firmName}`, leftWidth) : [];
+  const customerLines = doc.splitTextToSize(`Customer: ${input.customerName || '—'}`, leftWidth);
+  const headerLines = firmLines.length + customerLines.length;
+  const boxH = 30 + Math.max(headerLines, 2) * 6.4;
+
   doc.setDrawColor(79, 70, 229);
-  doc.setLineWidth(0.6);
-  doc.rect(margin, y, contentWidth, 42);
+  doc.setLineWidth(0.7);
+  doc.rect(margin, y, contentWidth, boxH);
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
+  doc.setFontSize(20);
   doc.setTextColor(79, 70, 229);
-  doc.text('ThreadX', margin + 4, y + 10);
-  doc.setFontSize(9);
-  doc.setTextColor(100, 116, 139);
-  doc.text('ORDER FORM', pageWidth - margin - 4, y + 10, { align: 'right' });
+  doc.text('ThreadX', margin + 5, y + 11);
+  doc.setFontSize(13);
+  doc.setTextColor(71, 85, 105);
+  doc.text('ORDER FORM', pageWidth - margin - 5, y + 11, { align: 'right' });
+
+  doc.setFontSize(16);
+  doc.setTextColor(15, 23, 42);
+  doc.text('Sales Order', margin + 5, y + 22);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(13);
+  doc.setTextColor(30, 41, 59);
+  let headerY = y + 32;
+  if (firmLines.length) {
+    doc.text(firmLines, margin + 5, headerY);
+    headerY += firmLines.length * 6.4;
+  }
+  doc.text(customerLines, margin + 5, headerY);
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
-  doc.setTextColor(15, 23, 42);
-  doc.text('Sales Order', margin + 4, y + 20);
-
+  doc.text(`Order no.: ${input.orderNumber || '—'}`, pageWidth - margin - 5, y + 32, { align: 'right' });
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.setTextColor(51, 65, 85);
-  if (input.firmName) {
-    doc.text(`Firm: ${input.firmName}`, margin + 4, y + 28);
-  }
-  doc.text(`Customer: ${input.customerName}`, margin + 4, y + 34);
-  doc.text(`Order no.: ${input.orderNumber || '—'}`, pageWidth - margin - 4, y + 28, { align: 'right' });
-  doc.text(`Date: ${formatDateOnly(input.orderDate || input.createdAt)}`, pageWidth - margin - 4, y + 34, { align: 'right' });
+  doc.text(`Date: ${formatDateOnly(input.orderDate || input.createdAt)}`, pageWidth - margin - 5, y + 40, { align: 'right' });
 
-  y += 48;
+  y += boxH + 8;
 
   const metaRows: Array<[string, string]> = [
     ['Agent / Aadhat', input.agentName || '—'],
@@ -112,130 +136,174 @@ export function buildOrderSummaryPdf(input: OrderSummaryPdfInput): jsPDF {
     ['Shipping', input.shippingCharge != null ? formatMoney(input.shippingCharge) : '—']
   ];
 
-  doc.setFontSize(9);
+  doc.setFontSize(13);
+  const colW = contentWidth / 2 - 4;
   for (let i = 0; i < metaRows.length; i += 2) {
-    addPageIfNeeded(8);
     const left = metaRows[i];
     const right = metaRows[i + 1];
+    const leftValue = doc.splitTextToSize(left[1], colW);
+    const rightValue = right ? doc.splitTextToSize(right[1], colW) : [];
+    const rowH = (1 + Math.max(leftValue.length, rightValue.length || 1)) * 5.8 + 2;
+    addPageIfNeeded(rowH);
+    const rightX = margin + contentWidth / 2 + 4;
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(71, 85, 105);
-    doc.text(`${left[0]}:`, margin, y);
+    doc.text(left[0], margin, y);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(15, 23, 42);
-    doc.text(left[1], margin + 30, y);
+    doc.text(leftValue, margin, y + 5.8);
     if (right) {
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(71, 85, 105);
-      doc.text(`${right[0]}:`, margin + contentWidth / 2, y);
+      doc.text(right[0], rightX, y);
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(15, 23, 42);
-      doc.text(right[1], margin + contentWidth / 2 + 30, y);
+      doc.text(rightValue, rightX, y + 5.8);
     }
-    y += 6;
+    y += rowH;
   }
 
   if (input.remarks?.trim()) {
-    addPageIfNeeded(8);
+    doc.setFontSize(13);
+    const wrapped = doc.splitTextToSize(input.remarks.trim(), contentWidth - 32);
+    addPageIfNeeded(8 + wrapped.length * 5.8);
     doc.setFont('helvetica', 'bold');
-    doc.text('Remarks:', margin, y);
+    doc.setTextColor(71, 85, 105);
+    doc.text('Remarks', margin, y);
     doc.setFont('helvetica', 'normal');
-    const wrapped = doc.splitTextToSize(input.remarks.trim(), contentWidth - 20);
-    doc.text(wrapped, margin + 20, y);
-    y += wrapped.length * 4 + 2;
+    doc.setTextColor(15, 23, 42);
+    doc.text(wrapped, margin + 32, y);
+    y += Math.max(6, wrapped.length * 5.8) + 3;
   }
 
-  y += 4;
+  y += 2;
   addPageIfNeeded(12);
-  doc.setDrawColor(226, 232, 240);
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineWidth(0.4);
   doc.line(margin, y, pageWidth - margin, y);
-  y += 6;
-
+  y += 8;
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
+  doc.setFontSize(15);
   doc.setTextColor(15, 23, 42);
-  doc.text('Design', margin + 22, y);
-  doc.text('Qty', margin + 108, y);
-  doc.text('Rate', margin + 124, y);
-  const amountRightX = pageWidth - margin - 6;
-  doc.text('Amount', amountRightX, y, { align: 'right' });
+  doc.text('Designs', margin, y);
   y += 4;
-  doc.line(margin, y, pageWidth - margin, y);
-  y += 5;
 
   let grandTotal = 0;
   let totalQty = 0;
-  const thumb = 16;
+  const photoW = 36;
+  const photoH = 48;
+
+  if (input.orderLines.length === 0) {
+    y += 8;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(13);
+    doc.text('No designs on this order.', margin, y);
+    y += 8;
+  }
 
   for (const line of input.orderLines) {
-    addPageIfNeeded(24);
-    const label = line.designCode || line.designName || 'Design';
-    const subtitle = [line.designName && line.designCode ? line.designName : null, line.catalogueName, line.fabric]
-      .filter(Boolean)
-      .join(' · ');
+    const seen = new Set<string>();
+    const title = [line.designCode, line.designName]
+      .map(part => String(part || '').trim())
+      .filter(part => {
+        const key = part.toLowerCase();
+        if (!part || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .join('   ·   ') || 'Design';
+    const subtitle = [line.catalogueName, line.fabric].filter(Boolean).join('   ·   ');
     const rate = Number(line.basePrice) || 0;
     const amount = rate * line.quantity;
     grandTotal += amount;
     totalQty += line.quantity;
 
-    const imageAdded = tryAddImage(doc, line.image, margin, y - 1, thumb, thumb);
-    const textX = imageAdded ? margin + thumb + 4 : margin;
+    const textX = margin + photoW + 5;
+    const textW = contentWidth - photoW - 5;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(15);
+    const titleLines = doc.splitTextToSize(title, textW);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(12);
+    const subLines = subtitle ? doc.splitTextToSize(subtitle, textW) : [];
+    const remarkLines = line.remarks?.trim() ? doc.splitTextToSize(line.remarks.trim(), textW) : [];
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13);
+    const moneyLines = doc.splitTextToSize(
+      `Qty  ${line.quantity}      Rate  ${formatMoney(rate)}      Amount  ${formatMoney(amount)}`,
+      textW
+    );
+    const textH = 4 + titleLines.length * 6.6 + (subLines.length ? subLines.length * 5.6 + 1 : 0) + moneyLines.length * 5.8 + 6 + (remarkLines.length ? remarkLines.length * 5.6 + 4 : 0);
+    const rowH = Math.max(photoH, textH) + 5;
+    addPageIfNeeded(rowH);
+
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(203, 213, 225);
+    doc.rect(margin, y, photoW, photoH, 'FD');
+    tryAddImage(doc, line.image, margin + 0.5, y + 0.5, photoW - 1, photoH - 1);
+
+    let textY = y + 6;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(15);
+    doc.setTextColor(15, 23, 42);
+    doc.text(titleLines, textX, textY);
+    textY += titleLines.length * 6.6;
+
+    if (subLines.length) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(12);
+      doc.setTextColor(71, 85, 105);
+      doc.text(subLines, textX, textY);
+      textY += subLines.length * 5.6 + 1;
+    }
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10);
+    doc.setFontSize(13);
     doc.setTextColor(15, 23, 42);
-    doc.text(label, textX, y + 4);
+    doc.text(moneyLines, textX, textY + 5);
+    textY += moneyLines.length * 5.8 + 2;
 
-    doc.setFont('helvetica', 'normal');
-    doc.text(String(line.quantity), margin + 108, y + 4);
-    doc.text(formatMoney(rate), margin + 124, y + 4);
-    doc.text(formatMoney(amount), amountRightX, y + 4, { align: 'right' });
-    y += 7;
-
-    if (subtitle) {
-      doc.setFontSize(8);
-      doc.setTextColor(100, 116, 139);
-      doc.text(subtitle, textX, y);
-      y += 4;
+    if (remarkLines.length) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(12);
+      doc.setTextColor(71, 85, 105);
+      doc.text(remarkLines, textX, textY + 3);
     }
 
-    if (line.remarks?.trim()) {
-      doc.setFontSize(8);
-      doc.text(`Remarks: ${line.remarks.trim()}`, textX, y);
-      y += 4;
-    }
-
-    y += 3;
+    y += rowH;
   }
 
-  addPageIfNeeded(16);
+  addPageIfNeeded(18);
+  doc.setDrawColor(203, 213, 225);
   doc.line(margin, y, pageWidth - margin, y);
-  y += 7;
+  y += 9;
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
+  doc.setFontSize(15);
   doc.setTextColor(15, 23, 42);
   doc.text(`Total quantity: ${totalQty}`, margin, y);
-  doc.text('Grand total:', amountRightX - 42, y);
-  doc.text(formatMoney(grandTotal), amountRightX, y, { align: 'right' });
+  doc.text(`Grand total:  ${formatMoney(grandTotal)}`, pageWidth - margin, y, { align: 'right' });
   y += 10;
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
+  doc.setFontSize(11);
   doc.setTextColor(100, 116, 139);
   doc.text('Computer-generated order form by ThreadX.', margin, y);
 
   return doc;
 }
 
-export function buildOrderSummaryPdfBlob(input: OrderSummaryPdfInput): Blob {
-  return buildOrderSummaryPdf(input).output('blob');
+export async function buildOrderSummaryPdfBlob(input: OrderSummaryPdfInput): Promise<Blob> {
+  const ready = await withEmbeddedDesigns(input);
+  return buildOrderSummaryPdf(ready).output('blob');
 }
 
-export function downloadOrderSummaryPdf(input: OrderSummaryPdfInput) {
-  buildOrderSummaryPdf(input).save(getPdfFileName(input));
+export async function downloadOrderSummaryPdf(input: OrderSummaryPdfInput) {
+  const ready = await withEmbeddedDesigns(input);
+  buildOrderSummaryPdf(ready).save(getPdfFileName(input));
 }
 
 export async function downloadOrderSummaryPdfBlob(input: OrderSummaryPdfInput) {
-  const blob = buildOrderSummaryPdfBlob(input);
+  const blob = await buildOrderSummaryPdfBlob(input);
   await downloadBlob(blob, getPdfFileName(input));
 }
 
@@ -248,7 +316,7 @@ const blobToDataUrl = (blob: Blob): Promise<string> =>
   });
 
 export async function shareOrderSummaryPdf(input: OrderSummaryPdfInput) {
-  const blob = buildOrderSummaryPdfBlob(input);
+  const blob = await buildOrderSummaryPdfBlob(input);
   const fileName = getPdfFileName(input);
   const file = new File([blob], fileName, { type: 'application/pdf' });
 
@@ -272,27 +340,35 @@ export async function shareOrderSummaryPdf(input: OrderSummaryPdfInput) {
   await downloadBlob(blob, fileName);
 }
 
+function usableImage(image?: string | null) {
+  if (!image) return null;
+  if (image.startsWith('http') || image.startsWith('data:image') || image.startsWith('blob:')) return image;
+  return null;
+}
+
 export function orderToPdfInput(order: Order, firmName?: string | null): OrderSummaryPdfInput {
   const lines = (order.orderLines || []).map(line => ({
+    designId: line.designId,
     designCode: line.designCode,
     designName: line.designName,
     fabric: line.fabric,
     catalogueName: null,
-    image: line.image,
+    image: usableImage(line.image),
     quantity: Number(line.quantity) || 0,
     basePrice: line.basePrice || line.retailPrice || 0,
     remarks: line.remarks
   }));
 
-  if (lines.length === 0 && order.design) {
+  if (lines.length === 0 && (order.design || order.designId)) {
     lines.push({
+      designId: order.designId || order.design?.id || null,
       designCode: null,
-      designName: order.design.name,
-      fabric: order.design.fabric,
+      designName: order.design?.name || 'Design',
+      fabric: order.design?.fabric,
       catalogueName: null,
-      image: order.design.image,
+      image: usableImage(order.design?.image),
       quantity: order.quantity,
-      basePrice: order.design.basePrice || order.design.retailPrice || 0,
+      basePrice: order.design?.basePrice || order.design?.retailPrice || 0,
       remarks: order.remarks
     });
   }
