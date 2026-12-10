@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { X, MessageCircle, CheckSquare, Square, Loader2, Download, Eye, AlertCircle, Send, Link2 } from 'lucide-react';
 import { TextileDesign, ShareOptions } from '../types';
-import { loadSharePreferences, saveSharePreferences } from '../services/sharePreferences';
+import { LABEL_FONT_SIZES, LabelFontSize, labelFontScale, loadSharePreferences, saveSharePreferences } from '../services/sharePreferences';
 import { isNativeAndroid, openWhatsAppWithText, shareImagesNative, downloadBlob } from '../services/nativeApp';
 import { designFullSrc, loadImageForCanvas } from '../services/designMedia';
 
@@ -51,6 +51,7 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
     const p = loadSharePreferences();
     return p.selectedPriceType;
   });
+  const [labelFontSize, setLabelFontSize] = useState<LabelFontSize>(() => loadSharePreferences().labelFontSize);
   const [imageChoice, setImageChoice] = useState<Record<string, string>>({});
 
   const previewUrlRef = useRef<string | null>(null);
@@ -74,8 +75,8 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
   }, [selectedDesigns]);
 
   useEffect(() => {
-    saveSharePreferences({ options, selectedPriceType });
-  }, [options, selectedPriceType]);
+    saveSharePreferences({ options, selectedPriceType, labelFontSize });
+  }, [options, selectedPriceType, labelFontSize]);
 
   useEffect(() => {
     let isMounted = true;
@@ -113,7 +114,7 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
         URL.revokeObjectURL(previewUrlRef.current);
       }
     };
-  }, [options, shareJobs, selectedPriceType]);
+  }, [options, shareJobs, selectedPriceType, labelFontSize]);
 
   const generateBrandedImage = async (
     design: TextileDesign,
@@ -140,7 +141,7 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
         const width = Math.max(1, Math.min(sw, maxEdge));
         const photoH = Math.max(1, Math.round((sh / sw) * width));
         const padding = Math.round(width * 0.04);
-        const fontSize = Math.max(28, Math.round(width * 0.028));
+        const fontSize = Math.round(Math.max(28, width * 0.028) * labelFontScale(labelFontSize));
         const lineHeight = fontSize * 1.42;
 
         // 2. Prepare two columns: left = firm, fabric, price, description; right = catalogue + design
@@ -485,6 +486,29 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
               IMAGE LABEL PREVIEW
             </div>
           </div>
+          )}
+
+          {!readyToLink && shareMode !== 'link' && (
+            <div className="space-y-2">
+              <p className="text-sm font-semibold text-gray-700">Font size of price, name and other details</p>
+              <div className="grid grid-cols-3 gap-2">
+                {LABEL_FONT_SIZES.map(size => (
+                  <button
+                    key={size.id}
+                    type="button"
+                    disabled={processing}
+                    onClick={() => setLabelFontSize(size.id)}
+                    className={`rounded-xl border-2 px-2 py-3 text-center text-xs font-black uppercase tracking-tight ${
+                      labelFontSize === size.id
+                        ? 'border-indigo-600 bg-indigo-50 text-indigo-900'
+                        : 'border-gray-200 bg-white text-gray-500'
+                    }`}
+                  >
+                    {size.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           )}
 
           {!readyToLink && shareMode !== 'link' ? (
