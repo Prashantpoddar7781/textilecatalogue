@@ -55,6 +55,11 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
   const [imageChoice, setImageChoice] = useState<Record<string, string>>({});
 
   const previewUrlRef = useRef<string | null>(null);
+  const previewSourceRef = useRef<{
+    key: string;
+    image?: HTMLImageElement;
+    pending?: Promise<HTMLImageElement>;
+  } | null>(null);
 
   const shareJobs = useMemo(
     () => getShareJobs(selectedDesigns, imageChoice),
@@ -79,51 +84,80 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
   }, [options, selectedPriceType, labelFontSize]);
 
   useEffect(() => {
-    let isMounted = true;
+    const first = shareJobs[0];
+    if (!first) return;
+    let cancelled = false;
 
     const updatePreview = async () => {
-      if (shareJobs.length > 0) {
-        try {
-          const first = shareJobs[0];
-          // Preview stays light; full-res export happens only on share (WhatsApp HD needs it).
-          const blob = await generateBrandedImage(first.design, first.imageUrl, {
-            maxEdge: 1080,
-            jpegQuality: 0.85
-          });
-          if (!isMounted) return;
+      try {
+        const image = await cachedPreviewImage(first.design, first.imageUrl);
+        if (cancelled) return;
+        // The photo is already decoded. Only the label is redrawn, at preview size.
+        const blob = await generateBrandedImage(first.design, first.imageUrl, {
+          maxEdge: 640,
+          jpegQuality: 0.72,
+          sourceImage: image
+        });
+        if (cancelled) return;
 
-          const newUrl = URL.createObjectURL(blob);
-          
-          if (previewUrlRef.current) {
-            URL.revokeObjectURL(previewUrlRef.current);
-          }
-          
-          previewUrlRef.current = newUrl;
-          setPreviewUrl(newUrl);
-        } catch (err) {
-          console.error("Preview generation failed", err);
-        }
+        const newUrl = URL.createObjectURL(blob);
+        const previous = previewUrlRef.current;
+        previewUrlRef.current = newUrl;
+        setPreviewUrl(newUrl);
+        if (previous) URL.revokeObjectURL(previous);
+      } catch (err) {
+        console.error("Preview generation failed", err);
       }
     };
 
-    updatePreview();
+    void updatePreview();
 
     return () => {
-      isMounted = false;
-      if (previewUrlRef.current) {
-        URL.revokeObjectURL(previewUrlRef.current);
-      }
+      cancelled = true;
     };
   }, [options, shareJobs, selectedPriceType, labelFontSize]);
+
+  const cachedPreviewImage = async (design: TextileDesign, imageUrl: string) => {
+    const source = imageUrl || designFullSrc(design);
+    const key = `${design.id}|${source}`;
+    const current = previewSourceRef.current;
+    if (current?.key === key) {
+      if (current.image) return current.image;
+      if (current.pending) return current.pending;
+    }
+    if (current?.image && current.image.src.startsWith('blob:')) {
+      URL.revokeObjectURL(current.image.src);
+    }
+    const pending = loadImageForCanvas(source, design.id);
+    previewSourceRef.current = { key, pending };
+    try {
+      const image = await pending;
+      if (previewSourceRef.current?.key === key) {
+        previewSourceRef.current = { key, image };
+      }
+      return image;
+    } catch (error) {
+      if (previewSourceRef.current?.key === key && previewSourceRef.current.pending) {
+        previewSourceRef.current = null;
+      }
+      throw error;
+    }
+  };
 
   const generateBrandedImage = async (
     design: TextileDesign,
     imageDataUrl?: string,
-    exportOpts?: { maxEdge?: number; jpegQuality?: number }
+    exportOpts?: { maxEdge?: number; jpegQuality?: number; sourceImage?: HTMLImageElement }
   ): Promise<Blob> => {
     const source = imageDataUrl || designFullSrc(design);
-    const img = await loadImageForCanvas(source, design.id);
-    const objectUrlToRevoke = img.src.startsWith('blob:') ? img.src : null;
+    const cached = previewSourceRef.current;
+    const cacheKey = `${design.id}|${source}`;
+    const img = exportOpts?.sourceImage
+      || (cached?.key === cacheKey ? cached.image : undefined)
+      || await loadImageForCanvas(source, design.id);
+    const objectUrlToRevoke = img.src.startsWith('blob:') && img !== cached?.image && img !== exportOpts?.sourceImage
+      ? img.src
+      : null;
 
     try {
         const canvas = document.createElement('canvas');
