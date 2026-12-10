@@ -13,8 +13,10 @@ import {
   filterSortValue,
   formatOverlayPrice,
   matchesDesignFilter,
+  sameFabric,
   sortDesigns,
-  uniqueDesignFilterOptions
+  uniqueDesignFilterOptions,
+  userAddedFabrics
 } from '../utils/catalogueBrowse';
 import { ViewModeLightbox } from './ViewModeLightbox';
 import { SearchableFilterSelect } from './SearchableFilterSelect';
@@ -145,10 +147,7 @@ export const ShareView: React.FC<{ token: string }> = ({ token }) => {
     return [...map.entries()].map(([value, label]) => ({ value, label }));
   }, [designs]);
 
-  const fabrics = useMemo(() => {
-    const set = new Set(designs.map(d => d.fabric).filter(Boolean));
-    return [...set].sort((a, b) => a.localeCompare(b));
-  }, [designs]);
+  const fabrics = useMemo(() => userAddedFabrics(designs.map(d => d.fabric)), [designs]);
 
   const designNameOptions = useMemo(() => uniqueDesignFilterOptions(designs), [designs]);
 
@@ -177,7 +176,7 @@ export const ShareView: React.FC<{ token: string }> = ({ token }) => {
         const { id, name } = catalogueKey(design);
         if (id !== catalogue && name !== catalogue) return false;
       }
-      if (fabric !== 'All' && design.fabric !== fabric) return false;
+      if (fabric !== 'All' && !sameFabric(design.fabric, fabric)) return false;
       if (!matchesDesignFilter(design, designName)) return false;
       const amount = resolveAttachedPrice(design, display.selectedPriceType).amount || designPriceOf(design);
       if (amount < minPrice || amount > maxPrice) return false;

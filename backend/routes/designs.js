@@ -601,17 +601,23 @@ router.delete('/:id', authenticateToken, requireActiveSubscription, async (req, 
   }
 });
 
-// Get unique fabrics (for filter)
-router.get('/meta/fabrics', async (req, res, next) => {
+// Fabrics this user typed on upload. Blank and the automatic "Unknown" placeholder stay off the filter.
+router.get('/meta/fabrics', authenticateToken, requireActiveSubscription, async (req, res, next) => {
   try {
-    const fabrics = await prisma.design.findMany({
-      select: {
-        fabric: true
-      },
+    const rows = await prisma.design.findMany({
+      where: { userId: req.user.userId },
+      select: { fabric: true },
       distinct: ['fabric']
     });
-
-    res.json({ fabrics: fabrics.map(f => f.fabric) });
+    const seen = new Map();
+    for (const row of rows) {
+      const name = String(row.fabric || '').trim();
+      if (!name || name.toLowerCase() === 'unknown') continue;
+      const key = name.toLowerCase();
+      if (!seen.has(key)) seen.set(key, name);
+    }
+    const fabrics = [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+    res.json({ fabrics });
   } catch (error) {
     next(error);
   }

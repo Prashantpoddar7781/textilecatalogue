@@ -31,6 +31,22 @@ export const FABRIC_NAME_SORT_ACTIONS: Array<{ value: CatalogueSortBy; label: st
   { value: 'fabric-za', label: 'Z to A' }
 ];
 
+/** A fabric the user typed on upload. Blank and the automatic "Unknown" placeholder are left out. */
+export function userAddedFabrics(names: Array<string | null | undefined>): string[] {
+  const seen = new Map<string, string>();
+  for (const raw of names) {
+    const name = String(raw || '').trim();
+    if (!name || name.toLowerCase() === 'unknown') continue;
+    const key = name.toLowerCase();
+    if (!seen.has(key)) seen.set(key, name);
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+}
+
+export function sameFabric(left?: string | null, right?: string | null): boolean {
+  return String(left || '').trim().toLowerCase() === String(right || '').trim().toLowerCase();
+}
+
 export const DESIGN_NAME_SORT_ACTIONS: Array<{ value: CatalogueSortBy; label: string }> = [
   { value: 'design-az', label: 'A to Z' },
   { value: 'design-za', label: 'Z to A' },

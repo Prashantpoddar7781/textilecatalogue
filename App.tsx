@@ -79,8 +79,10 @@ import {
   filterSortValue,
   formatOverlayPrice,
   matchesDesignFilter,
+  sameFabric,
   sortDesigns,
-  uniqueDesignFilterOptions
+  uniqueDesignFilterOptions,
+  userAddedFabrics
 } from './utils/catalogueBrowse';
 import { resolveAttachedPrice } from './utils/shareAttachDetails';
 import {
@@ -460,7 +462,7 @@ const App: React.FC = () => {
         designsApi.getFabrics(),
         designsApi.getCatalogues()
       ]);
-      setFabrics(['All', ...fabricsResult.fabrics]);
+      setFabrics(['All', ...userAddedFabrics(fabricsResult.fabrics)]);
       setCatalogues(cataloguesResult.catalogues);
     } catch (error) {
       console.warn('Failed to load filter metadata', error);
@@ -506,7 +508,7 @@ const App: React.FC = () => {
         || (d.name?.toLowerCase() || '').includes(q)
         || (d.designCode?.toLowerCase() || '').includes(q)
         || (d.catalogueName?.toLowerCase() || '').includes(q);
-      const matchesFabric = filters.fabric === 'All' || d.fabric === filters.fabric;
+      const matchesFabric = filters.fabric === 'All' || sameFabric(d.fabric, filters.fabric);
       const matchesCatalogue = filters.catalogue === 'All' || d.catalogueId === filters.catalogue;
       const matchesDesign = matchesDesignFilter(d, filters.designName);
       const matchesPrice = d.retailPrice >= filters.minPrice && d.retailPrice <= filters.maxPrice;
