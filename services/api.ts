@@ -179,6 +179,33 @@ async function request<T>(
   throw lastError;
 }
 
+export interface AdminUserRow {
+  id: string;
+  name: string;
+  firmName: string;
+  email: string;
+  designCount: number;
+  designsThisMonth: number;
+  catalogueCount: number;
+  joinedOn: string | null;
+  lastUploadOn: string | null;
+  plan: string | null;
+  access: string;
+  endsOn: string | null;
+  endsLabel: string;
+}
+
+export const adminApi = {
+  users: (pin: string) => request<{
+    generatedOn: string;
+    summary: { accounts: number; designs: number; designsThisMonth: number; active: number; endingSoon: number };
+    users: AdminUserRow[];
+  }>('/admin/users', {
+    method: 'POST',
+    body: JSON.stringify({ pin })
+  })
+};
+
 // Public app metadata (no auth)
 export const appApi = {
   pingHealth: async () => {

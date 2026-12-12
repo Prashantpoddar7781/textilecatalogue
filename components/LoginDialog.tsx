@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, Mail, Lock, User, LogIn, KeyRound } from 'lucide-react';
-import { authApi } from '../services/api';
+import { adminApi, authApi } from '../services/api';
+import { AdminDashboard } from './AdminDashboard';
 import {
   clearRememberedCredentials,
   getRememberedCredentials,
@@ -21,6 +22,11 @@ export const LoginDialog: React.FC<Props> = ({ onClose, onSuccess }) => {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [resetToken, setResetToken] = useState('');
+  const [adminStep, setAdminStep] = useState<null | 'ask' | 'pin' | 'open'>(null);
+  const [adminPin, setAdminPin] = useState('');
+  const [adminPinError, setAdminPinError] = useState('');
+  const [checkingPin, setCheckingPin] = useState(false);
+  const loginTaps = useRef({ count: 0, at: 0 });
   const [rememberPassword, setRememberPassword] = useState(true);
   const [formData, setFormData] = useState({
     email: '',
@@ -150,6 +156,19 @@ export const LoginDialog: React.FC<Props> = ({ onClose, onSuccess }) => {
     }
   };
 
+  const handleLoginTitleTap = () => {
+    const now = Date.now();
+    if (now - loginTaps.current.at > 2000) loginTaps.current.count = 0;
+    loginTaps.current.at = now;
+    loginTaps.current.count += 1;
+    if (loginTaps.current.count >= 3) {
+      loginTaps.current.count = 0;
+      setAdminPin('');
+      setAdminPinError('');
+      setAdminStep('ask');
+    }
+  };
+
   const handleCloseOrBackToLogin = () => {
     if (authMode === 'login') {
       onClose();
@@ -166,7 +185,10 @@ export const LoginDialog: React.FC<Props> = ({ onClose, onSuccess }) => {
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
       <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden">
         <div className="px-6 py-4 border-b flex items-center justify-between">
-          <h2 className="text-xl font-bold text-gray-900">
+          <h2
+            className="text-xl font-bold text-gray-900 select-none"
+            onClick={title === 'Login' ? handleLoginTitleTap : undefined}
+          >
             {title}
           </h2>
           <button onClick={handleCloseOrBackToLogin} className="p-2 hover:bg-gray-100 rounded-full transition-colors">
@@ -399,6 +421,88 @@ export const LoginDialog: React.FC<Props> = ({ onClose, onSuccess }) => {
           </a>
         </p>
       </div>
+      {adminStep === 'ask' && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/50">
+          <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl p-6">
+            <h3 className="text-lg font-bold text-gray-900">Open admin dashboard?</h3>
+            <div className="mt-5 flex gap-2">
+              <button
+                type="button"
+                onClick={() => setAdminStep(null)}
+                className="flex-1 py-3 rounded-xl border border-gray-200 font-semibold text-gray-700"
+              >
+                No
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAdminPin('');
+                  setAdminPinError('');
+                  setAdminStep('pin');
+                }}
+                className="flex-1 py-3 rounded-xl bg-indigo-600 text-white font-semibold"
+              >
+                Yes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {adminStep === 'pin' && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/50">
+          <form
+            className="bg-white w-full max-w-sm rounded-2xl shadow-2xl p-6"
+            onSubmit={async event => {
+              event.preventDefault();
+              event.stopPropagation();
+              if (!adminPin.trim()) {
+                setAdminPinError('Enter the PIN');
+                return;
+              }
+              setCheckingPin(true);
+              setAdminPinError('');
+              try {
+                await adminApi.users(adminPin.trim());
+                setAdminStep('open');
+              } catch (err: any) {
+                setAdminPinError(err.message || 'Wrong PIN');
+              } finally {
+                setCheckingPin(false);
+              }
+            }}
+          >
+            <h3 className="text-lg font-bold text-gray-900">Enter PIN</h3>
+            <input
+              autoFocus
+              inputMode="numeric"
+              autoComplete="off"
+              type="password"
+              value={adminPin}
+              onChange={event => {
+                setAdminPin(event.target.value.replace(/\D/g, '').slice(0, 8));
+                setAdminPinError('');
+              }}
+              className="mt-4 w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl tracking-[0.4em] text-center text-lg outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            {adminPinError && <p className="mt-2 text-sm text-red-700">{adminPinError}</p>}
+            <div className="mt-5 flex gap-2">
+              <button
+                type="button"
+                onClick={() => setAdminStep(null)}
+                className="flex-1 py-3 rounded-xl border border-gray-200 font-semibold text-gray-700"
+              >
+                Cancel
+              </button>
+              <button type="submit" disabled={checkingPin} className="flex-1 py-3 rounded-xl bg-indigo-600 text-white font-semibold disabled:opacity-50">
+                {checkingPin ? 'Checking…' : 'Open'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      {adminStep === 'open' && (
+        <AdminDashboard pin={adminPin} onClose={() => setAdminStep(null)} />
+      )}
     </div>
   );
 };
