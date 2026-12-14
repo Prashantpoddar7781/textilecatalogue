@@ -15,8 +15,8 @@ export const DEFAULT_SHARE_OPTIONS: ShareOptions = {
 
 export const LABEL_FONT_SIZES = [
   { id: 'normal', label: 'Normal', scale: 1 },
-  { id: 'large', label: 'Large', scale: 1.6 },
-  { id: 'xlarge', label: 'Extra large', scale: 2.3 }
+  { id: 'medium', label: 'Medium', scale: 1.22 },
+  { id: 'large', label: 'Large', scale: 1.42 }
 ] as const;
 
 export type LabelFontSize = (typeof LABEL_FONT_SIZES)[number]['id'];
@@ -48,7 +48,9 @@ export function loadSharePreferences(): {
       options: { ...DEFAULT_SHARE_OPTIONS, ...parsed.options },
       selectedPriceType:
         typeof parsed.selectedPriceType === 'string' ? parsed.selectedPriceType : 'base',
-      labelFontSize: isLabelFontSize(parsed.labelFontSize) ? parsed.labelFontSize : 'normal'
+      labelFontSize: parsed.labelFontSize === 'xlarge'
+        ? 'large'
+        : (isLabelFontSize(parsed.labelFontSize) ? parsed.labelFontSize : 'normal')
     };
   } catch {
     return { options: { ...DEFAULT_SHARE_OPTIONS }, selectedPriceType: 'base', labelFontSize: 'normal' };

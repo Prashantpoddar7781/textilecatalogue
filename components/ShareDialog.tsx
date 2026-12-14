@@ -183,46 +183,32 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
         const fontSize = Math.round(Math.max(28, width * 0.028) * labelFontScale(labelFontSize));
         const lineHeight = fontSize * 1.42;
 
-        // Firm, fabric and price sit on the left. Catalogue and design sit on the right.
-        // A name such as "INDIAN GATE" stays on one line. A larger font shifts that line
-        // sideways instead of dropping the next word underneath.
-        const leftItems: { text: string; wrap: boolean }[] = [];
-        const rightItems: { text: string; wrap: boolean }[] = [];
-
+        // Each detail stays on one line. Short details share a row: the first on the
+        // left, the next one that still fits on the right. A long name takes the row alone.
+        const details: string[] = [];
         if (options.includeFirmName && userFirmName) {
-          leftItems.push({ text: `Firm: ${userFirmName}`, wrap: false });
+          details.push(`Firm: ${userFirmName}`);
         }
-
-        if (options.includeCatalogueName && design.catalogueName?.trim()) {
-          rightItems.push({ text: `Catalogue: ${design.catalogueName.trim()}`, wrap: false });
-        }
-
-        if (options.includeDesignName) {
-          const designLabel =
-            design.name?.trim() || design.designCode?.trim();
-          if (designLabel) {
-            rightItems.push({ text: `Design: ${designLabel}`, wrap: false });
-          }
-        }
-
         if (options.includeFabric && design.fabric) {
-          leftItems.push({ text: `Fabric: ${design.fabric}`, wrap: false });
+          details.push(`Fabric: ${design.fabric}`);
         }
-
+        if (options.includeCatalogueName && design.catalogueName?.trim()) {
+          details.push(`Catalogue: ${design.catalogueName.trim()}`);
+        }
         if (options.includeRetail || options.includeWholesale) {
           const price = resolveAttachedPrice(design, selectedPriceType);
-          leftItems.push({
-            text: `${price.label}: ₹${price.amount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`,
-            wrap: false
-          });
+          details.push(`${price.label}: ₹${price.amount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`);
+        }
+        if (options.includeDesignName) {
+          const designLabel = design.name?.trim() || design.designCode?.trim();
+          if (designLabel) details.push(`Design: ${designLabel}`);
         }
         if (options.includeDescription && design.description) {
           const maxDescLength = 60;
-          const desc =
-            design.description.length > maxDescLength
-              ? design.description.substring(0, maxDescLength) + '...'
-              : design.description;
-          leftItems.push({ text: desc, wrap: false });
+          const desc = design.description.length > maxDescLength
+            ? design.description.substring(0, maxDescLength) + '...'
+            : design.description;
+          details.push(desc);
         }
 
         const labelFont = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif`;
@@ -231,24 +217,29 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
         ctx.textBaseline = 'top';
 
         const innerW = width - padding * 2;
-        const colGap = Math.max(16, Math.round(fontSize * 0.55));
+        const colGap = Math.max(16, Math.round(fontSize * 0.5));
         const measure = (text: string) => ctx.measureText(text).width;
-        const leftLines = leftItems.map(item => item.text);
-        const rightLines = rightItems.map(item => item.text);
+        const pending = details.slice();
         const slots: { left: string; right: string }[] = [];
         let widestLine = 0;
-        const pairCount = Math.max(leftLines.length, rightLines.length);
-        for (let i = 0; i < pairCount; i += 1) {
-          const left = leftLines[i] || '';
-          const right = rightLines[i] || '';
-          const leftW = left ? measure(left) : 0;
-          const rightW = right ? measure(right) : 0;
-          widestLine = Math.max(widestLine, leftW, rightW);
-          if (left && right && leftW + colGap + rightW > innerW) {
-            slots.push({ left, right: '' });
-            slots.push({ left: '', right });
-          } else if (left || right) {
+        while (pending.length) {
+          const left = pending.shift() as string;
+          const leftW = measure(left);
+          widestLine = Math.max(widestLine, leftW);
+          let partner = -1;
+          for (let i = 0; i < pending.length; i += 1) {
+            const rightW = measure(pending[i]);
+            if (leftW + colGap + rightW <= innerW) {
+              partner = i;
+              break;
+            }
+          }
+          if (partner >= 0) {
+            const right = pending.splice(partner, 1)[0];
+            widestLine = Math.max(widestLine, measure(right));
             slots.push({ left, right });
+          } else {
+            slots.push({ left, right: '' });
           }
         }
         const fitScale = widestLine > innerW && widestLine > 0 ? innerW / widestLine : 1;
