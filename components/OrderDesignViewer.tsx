@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Loader2, MessageCircle, X } from 'lucide-react';
-import { API_BASE_URL } from '../services/api';
-import { isNativeAndroid, openWhatsAppWithText, shareImagesNative } from '../services/nativeApp';
+import { TextileDesign } from '../types';
+import { API_BASE_URL, designsApi } from '../services/api';
+import { ShareDialog } from './ShareDialog';
 
 export interface OrderDesignSlide {
   key: string;
@@ -18,6 +20,7 @@ interface Props {
   index: number;
   onIndexChange: (index: number) => void;
   onClose: () => void;
+  firmName?: string;
 }
 
 const SWIPE_MIN = 48;
@@ -28,59 +31,38 @@ function viewSrc(slide: OrderDesignSlide) {
   return '';
 }
 
-function shareSrcs(slide: OrderDesignSlide) {
-  const urls: string[] = [];
-  if (slide.designId) {
-    urls.push(`${API_BASE_URL}/designs/${slide.designId}/media/full?proxy=1`);
-  }
-  return urls;
+function asShareDesign(slide: OrderDesignSlide, raw: any, position: number): TextileDesign {
+  const record = raw && typeof raw === 'object' ? raw : {};
+  const created = typeof record.createdAt === 'number'
+    ? record.createdAt
+    : Date.parse(String(record.createdAt || '')) || Date.now();
+  return {
+    id: String(record.id || slide.designId || `order-line-${position}`),
+    name: String(record.name || slide.name || 'Design'),
+    image: String(record.image || slide.image || ''),
+    imageThumb: record.imageThumb,
+    imageFull: record.imageFull,
+    designCode: record.designCode || slide.code,
+    fabric: String(record.fabric || slide.fabric || ''),
+    description: String(record.description || ''),
+    basePrice: Number(record.basePrice ?? record.retailPrice ?? 0) || 0,
+    retailPrice: Number(record.retailPrice ?? record.basePrice ?? 0) || 0,
+    wholesalePrice: Number(record.wholesalePrice ?? 0) || 0,
+    additionalPrices: Array.isArray(record.additionalPrices) ? record.additionalPrices : [],
+    catalogueName: record.catalogueName || record.catalogue?.name || '',
+    catalogueId: record.catalogueId || record.catalogue?.id,
+    createdAt: created,
+    aiModels: Array.isArray(record.aiModels) ? record.aiModels : undefined,
+    firmName: record.firmName || record.user?.firmName
+  };
 }
 
-async function fetchImageFile(slide: OrderDesignSlide, index: number) {
-  const token = typeof localStorage !== 'undefined' ? localStorage.getItem('auth_token') : null;
-  const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
-  for (const src of shareSrcs(slide)) {
-    try {
-      const response = await fetch(src, { headers });
-      if (!response.ok) continue;
-      const blob = await response.blob();
-      if (!blob || blob.size < 32) continue;
-      const type = blob.type && blob.type.startsWith('image/') ? blob.type : 'image/jpeg';
-      const ext = type.includes('png') ? 'png' : 'jpg';
-      const safe = (slide.name || `design-${index + 1}`).replace(/[^\w\-]+/g, '_').slice(0, 40);
-      return new File([blob], `${String(index + 1).padStart(2, '0')}-${safe}.${ext}`, { type });
-    } catch {
-      // Try the next photo address.
-    }
-  }
-  throw new Error(`Could not load ${slide.name || 'a design'}`);
-}
-
-function blobToDataUrl(blob: Blob) {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('Could not prepare the photo'));
-    reader.readAsDataURL(blob);
-  });
-}
-
-function downloadFile(file: File) {
-  const url = URL.createObjectURL(file);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = file.name;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-}
-
-export const OrderDesignViewer: React.FC<Props> = ({ slides, index, onIndexChange, onClose }) => {
+export const OrderDesignViewer: React.FC<Props> = ({ slides, index, onIndexChange, onClose, firmName }) => {
   const slide = slides[index];
   const startX = useRef<number | null>(null);
   const startY = useRef<number | null>(null);
   const [sending, setSending] = useState(false);
+  const [shareDesigns, setShareDesigns] = useState<TextileDesign[] | null>(null);
 
   const go = (delta: number) => {
     const next = Math.min(slides.length - 1, Math.max(0, index + delta));
@@ -101,6 +83,7 @@ export const OrderDesignViewer: React.FC<Props> = ({ slides, index, onIndexChang
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (shareDesigns) return;
       if (event.key === 'Escape') onClose();
       if (event.key === 'ArrowLeft') go(-1);
       if (event.key === 'ArrowRight') go(1);
@@ -125,7 +108,7 @@ export const OrderDesignViewer: React.FC<Props> = ({ slides, index, onIndexChang
   };
 
   const shareOnWhatsApp = async () => {
-    if (sending) return;
+    if (sending || shareDesigns) return;
     const orderSlides = slides.filter(item => item.designId || item.image);
     if (!orderSlides.length) {
       alert('This order has no designs to send.');
@@ -133,32 +116,18 @@ export const OrderDesignViewer: React.FC<Props> = ({ slides, index, onIndexChang
     }
     setSending(true);
     try {
-      const files = (await Promise.all(
-        orderSlides.map((item, position) => fetchImageFile(item, position).catch(() => null))
-      )).filter((file): file is File => Boolean(file));
-      if (files.length < orderSlides.length) {
-        throw new Error(`Only ${files.length} of ${orderSlides.length} designs could be prepared. WhatsApp was not opened.`);
-      }
-
-      if (isNativeAndroid()) {
-        const dataUrls = await Promise.all(files.map(blobToDataUrl));
-        await shareImagesNative(dataUrls);
-        return;
-      }
-
-      if (typeof navigator.share === 'function' && navigator.canShare?.({ files })) {
-        await navigator.share({ files });
-        return;
-      }
-
-      for (let i = 0; i < files.length; i += 1) {
-        downloadFile(files[i]);
-        if (i < files.length - 1) await new Promise(resolve => window.setTimeout(resolve, 350));
-      }
-      await openWhatsAppWithText('');
+      const designs = await Promise.all(orderSlides.map(async (item, position) => {
+        if (!item.designId) return asShareDesign(item, null, position);
+        try {
+          const fetched = await designsApi.getById(item.designId);
+          return asShareDesign(item, fetched, position);
+        } catch {
+          return asShareDesign(item, null, position);
+        }
+      }));
+      setShareDesigns(designs);
     } catch (error: any) {
-      if (error?.name === 'AbortError') return;
-      alert(error?.message || 'Could not open WhatsApp.');
+      alert(error?.message || 'Could not open the WhatsApp details.');
     } finally {
       setSending(false);
     }
@@ -217,6 +186,14 @@ export const OrderDesignViewer: React.FC<Props> = ({ slides, index, onIndexChang
         </p>
         <p className="mt-1 text-[11px] text-white/50">Swipe for the next design in this order</p>
       </div>
+      {shareDesigns && createPortal(
+        <ShareDialog
+          selectedDesigns={shareDesigns}
+          userFirmName={firmName}
+          onClose={() => setShareDesigns(null)}
+        />,
+        document.body
+      )}
     </div>
   );
 };

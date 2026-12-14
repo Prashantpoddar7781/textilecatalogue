@@ -3,6 +3,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { X, MessageCircle, CheckSquare, Square, Loader2, Download, Eye, AlertCircle, Send, Link2 } from 'lucide-react';
 import { TextileDesign, ShareOptions } from '../types';
 import { LABEL_FONT_SIZES, LabelFontSize, labelFontScale, loadSharePreferences, saveSharePreferences } from '../services/sharePreferences';
+import { resolveAttachedPrice } from '../utils/shareAttachDetails';
 import { isNativeAndroid, openWhatsAppWithText, shareImagesNative, downloadBlob } from '../services/nativeApp';
 import { designFullSrc, loadImageForCanvas } from '../services/designMedia';
 
@@ -178,46 +179,38 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
         const fontSize = Math.round(Math.max(28, width * 0.028) * labelFontScale(labelFontSize));
         const lineHeight = fontSize * 1.42;
 
-        // 2. Prepare two columns: left = firm, fabric, price, description; right = catalogue + design
-        const leftLines: string[] = [];
-        const rightLines: string[] = [];
+        // Firm, fabric and price sit on the left. Catalogue and design sit on the right.
+        // A name such as "INDIAN GATE" stays on one line. A larger font shifts that line
+        // sideways instead of dropping the next word underneath.
+        const leftItems: { text: string; wrap: boolean }[] = [];
+        const rightItems: { text: string; wrap: boolean }[] = [];
 
         if (options.includeFirmName && userFirmName) {
-          leftLines.push(`Firm: ${userFirmName}`);
+          leftItems.push({ text: `Firm: ${userFirmName}`, wrap: false });
         }
 
         if (options.includeCatalogueName && design.catalogueName?.trim()) {
-          rightLines.push(`Catalogue: ${design.catalogueName.trim()}`);
+          rightItems.push({ text: `Catalogue: ${design.catalogueName.trim()}`, wrap: false });
         }
 
         if (options.includeDesignName) {
           const designLabel =
             design.name?.trim() || design.designCode?.trim();
           if (designLabel) {
-            rightLines.push(`Design: ${designLabel}`);
+            rightItems.push({ text: `Design: ${designLabel}`, wrap: false });
           }
         }
 
         if (options.includeFabric && design.fabric) {
-          leftLines.push(`Fabric: ${design.fabric}`);
+          leftItems.push({ text: `Fabric: ${design.fabric}`, wrap: false });
         }
 
         if (options.includeRetail || options.includeWholesale) {
-          let priceToShow = design.basePrice || design.retailPrice || 0;
-          let priceLabel = 'Price';
-
-          if (selectedPriceType === 'base') {
-            priceToShow = design.basePrice || design.retailPrice || 0;
-            priceLabel = 'Price';
-          } else if (design.additionalPrices) {
-            const selectedPrice = design.additionalPrices.find(ap => ap.name === selectedPriceType);
-            if (selectedPrice && selectedPrice.calculatedPrice) {
-              priceToShow = selectedPrice.calculatedPrice;
-              priceLabel = selectedPrice.name;
-            }
-          }
-
-          leftLines.push(`${priceLabel}: ₹${priceToShow.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`);
+          const price = resolveAttachedPrice(design, selectedPriceType);
+          leftItems.push({
+            text: `${price.label}: ₹${price.amount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`,
+            wrap: false
+          });
         }
         if (options.includeDescription && design.description) {
           const maxDescLength = 60;
@@ -225,7 +218,7 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
             design.description.length > maxDescLength
               ? design.description.substring(0, maxDescLength) + '...'
               : design.description;
-          leftLines.push(desc);
+          leftItems.push({ text: desc, wrap: true });
         }
 
         const wrapParagraph = (text: string, maxW: number): string[] => {
@@ -246,29 +239,55 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
           return out;
         };
 
-        const flattenWrapped = (raw: string[], maxW: number): string[] => {
-          const out: string[] = [];
-          raw.forEach(line => {
-            out.push(...wrapParagraph(line, maxW));
-          });
-          return out;
-        };
-
-        // 3. Label text — two columns when right column has content
         ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif`;
         ctx.fillStyle = '#ffffff';
         ctx.textBaseline = 'top';
 
         const innerW = width - padding * 2;
         const colGap = Math.max(12, Math.round(fontSize * 0.75));
-        const hasRight = rightLines.length > 0;
-        const leftColW = hasRight ? Math.floor((innerW - colGap) * 0.54) : innerW;
-        const rightColW = hasRight ? innerW - colGap - leftColW : 0;
+        const hasRight = rightItems.length > 0;
+        const widest = (items: { text: string; wrap: boolean }[]) => items.reduce(
+          (max, item) => item.wrap ? max : Math.max(max, ctx.measureText(item.text).width),
+          0
+        );
+        const leftNeed = widest(leftItems);
+        const rightNeed = widest(rightItems);
+        const defaultLeft = hasRight ? Math.floor((innerW - colGap) * 0.54) : innerW;
+        const defaultRight = hasRight ? innerW - colGap - defaultLeft : 0;
+        const fitsSideBySide = hasRight && leftNeed + colGap + rightNeed <= innerW;
+        let leftColW = innerW;
+        let rightColW = 0;
+        if (fitsSideBySide) {
+          if (leftNeed <= defaultLeft && rightNeed <= defaultRight) {
+            leftColW = defaultLeft;
+            rightColW = defaultRight;
+          } else {
+            rightColW = Math.min(innerW - colGap, Math.ceil(rightNeed));
+            leftColW = innerW - colGap - rightColW;
+            if (leftColW < leftNeed) {
+              leftColW = Math.ceil(leftNeed);
+              rightColW = innerW - colGap - leftColW;
+            }
+          }
+        }
 
-        const leftWrapped = flattenWrapped(leftLines, leftColW);
-        const rightWrapped = hasRight ? flattenWrapped(rightLines, rightColW) : [];
+        const expand = (items: { text: string; wrap: boolean }[], maxW: number) => {
+          const out: string[] = [];
+          items.forEach(item => {
+            if (item.wrap) out.push(...wrapParagraph(item.text, maxW));
+            else out.push(item.text);
+          });
+          return out;
+        };
 
-        const textLineCount = Math.max(leftWrapped.length, rightWrapped.length, 1);
+        const stacked: { text: string; align: 'left' | 'right' }[] = [];
+        if (!fitsSideBySide && hasRight) {
+          expand(leftItems, innerW).forEach(text => stacked.push({ text, align: 'left' }));
+          expand(rightItems, innerW).forEach(text => stacked.push({ text, align: 'right' }));
+        }
+        const leftWrapped = fitsSideBySide || !hasRight ? expand(leftItems, leftColW) : [];
+        const rightWrapped = fitsSideBySide ? expand(rightItems, rightColW) : [];
+        const textLineCount = Math.max(leftWrapped.length, rightWrapped.length, stacked.length, 1);
         const bannerH = Math.max(
           Math.round(width * 0.12),
           padding * 2 + textLineCount * lineHeight
@@ -285,30 +304,48 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
         ctx.fillStyle = '#000000';
         ctx.fillRect(0, photoH, width, bannerH);
 
-        ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif`;
+        const labelFont = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif`;
+        ctx.font = labelFont;
         ctx.fillStyle = '#ffffff';
         ctx.textBaseline = 'top';
 
-        const leftX = padding;
-        const rightEdgeX = width - padding;
+        const drawFitted = (text: string, align: 'left' | 'right', x: number, y: number, maxW: number) => {
+          ctx.font = labelFont;
+          const measured = ctx.measureText(text).width;
+          if (measured <= maxW || measured <= 0) {
+            ctx.textAlign = align;
+            ctx.fillText(text, x, y);
+            return;
+          }
+          const fitted = Math.max(12, Math.floor(fontSize * (maxW / measured)));
+          ctx.font = `600 ${fitted}px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif`;
+          ctx.textAlign = align;
+          ctx.fillText(text, x, y);
+          ctx.font = labelFont;
+        };
+
         let yLeft = photoH + padding;
         let yRight = photoH + padding;
-
-        ctx.textAlign = 'left';
-        leftWrapped.forEach(line => {
-          ctx.fillText(line, leftX, yLeft);
-          yLeft += lineHeight;
-        });
-
-        if (hasRight && rightWrapped.length > 0) {
-          ctx.textAlign = 'right';
+        if (stacked.length) {
+          const edge = Math.max(8, Math.round(width * 0.015));
+          stacked.forEach(row => {
+            const y = yLeft;
+            drawFitted(row.text, row.align, row.align === 'right' ? width - edge : edge, y, width - edge * 2);
+            yLeft += lineHeight;
+          });
+        } else {
+          leftWrapped.forEach(line => {
+            drawFitted(line, 'left', padding, yLeft, leftColW);
+            yLeft += lineHeight;
+          });
           rightWrapped.forEach(line => {
-            ctx.fillText(line, rightEdgeX, yRight);
+            drawFitted(line, 'right', width - padding, yRight, rightColW);
             yRight += lineHeight;
           });
         }
 
         ctx.textAlign = 'left';
+        ctx.font = labelFont;
 
         const blob = await new Promise<Blob>((resolve, reject) => {
           canvas.toBlob((result) => {
@@ -440,7 +477,7 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
   // Group sharing functionality removed - groups feature not available
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/95 backdrop-blur-md p-0 sm:p-4 safe-area-top safe-area-bottom overflow-hidden">
+    <div className="fixed inset-0 z-[140] flex items-end sm:items-center justify-center bg-black/95 backdrop-blur-md p-0 sm:p-4 safe-area-top safe-area-bottom overflow-hidden">
       {/* min-h-0 lets flex children shrink so the footer (WhatsApp / Prepare) stays on screen on mobile */}
       <div className="bg-white w-full max-w-lg rounded-t-[2.5rem] sm:rounded-[2.5rem] shadow-2xl overflow-hidden flex flex-col min-h-0 max-h-[min(92dvh,100vh)] sm:max-h-[95vh] animate-in slide-in-from-bottom duration-300 touch-manipulation">
         

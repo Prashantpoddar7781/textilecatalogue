@@ -788,6 +788,7 @@ export const OrdersPage: React.FC<Props> = ({ onBack, firmName }) => {
           index={Math.min(designViewerIndex, Math.max(orderDesignRows(viewingOrder).length - 1, 0))}
           onIndexChange={setDesignViewerIndex}
           onClose={() => setDesignViewerIndex(null)}
+          firmName={firmName}
         />
       )}
       {showManual && (
