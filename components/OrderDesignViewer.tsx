@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, ChevronRight, Loader2, MessageCircle, X } from 'lucide-react';
-import { TextileDesign } from '../types';
-import { API_BASE_URL, designsApi } from '../services/api';
+import { ChevronLeft, ChevronRight, MessageCircle, X } from 'lucide-react';
+import { AdditionalPrice, TextileDesign } from '../types';
+import { API_BASE_URL } from '../services/api';
 import { ShareDialog } from './ShareDialog';
 
 export interface OrderDesignSlide {
@@ -11,8 +11,16 @@ export interface OrderDesignSlide {
   name: string;
   code?: string;
   image: string;
+  imageFull?: string;
   quantity: number;
   fabric?: string;
+  description?: string;
+  catalogueName?: string;
+  catalogueId?: string;
+  basePrice?: number | null;
+  retailPrice?: number | null;
+  wholesalePrice?: number | null;
+  additionalPrices?: AdditionalPrice[];
 }
 
 interface Props {
@@ -31,29 +39,25 @@ function viewSrc(slide: OrderDesignSlide) {
   return '';
 }
 
-function asShareDesign(slide: OrderDesignSlide, raw: any, position: number): TextileDesign {
-  const record = raw && typeof raw === 'object' ? raw : {};
-  const created = typeof record.createdAt === 'number'
-    ? record.createdAt
-    : Date.parse(String(record.createdAt || '')) || Date.now();
+function asShareDesign(slide: OrderDesignSlide, position: number): TextileDesign {
+  const thumb = slide.image || '';
+  const full = slide.imageFull && slide.imageFull !== thumb ? slide.imageFull : '';
   return {
-    id: String(record.id || slide.designId || `order-line-${position}`),
-    name: String(record.name || slide.name || 'Design'),
-    image: String(record.image || slide.image || ''),
-    imageThumb: record.imageThumb,
-    imageFull: record.imageFull,
-    designCode: record.designCode || slide.code,
-    fabric: String(record.fabric || slide.fabric || ''),
-    description: String(record.description || ''),
-    basePrice: Number(record.basePrice ?? record.retailPrice ?? 0) || 0,
-    retailPrice: Number(record.retailPrice ?? record.basePrice ?? 0) || 0,
-    wholesalePrice: Number(record.wholesalePrice ?? 0) || 0,
-    additionalPrices: Array.isArray(record.additionalPrices) ? record.additionalPrices : [],
-    catalogueName: record.catalogueName || record.catalogue?.name || '',
-    catalogueId: record.catalogueId || record.catalogue?.id,
-    createdAt: created,
-    aiModels: Array.isArray(record.aiModels) ? record.aiModels : undefined,
-    firmName: record.firmName || record.user?.firmName
+    id: String(slide.designId || `order-line-${position}`),
+    name: slide.name || 'Design',
+    image: thumb,
+    imageThumb: thumb || undefined,
+    imageFull: full || undefined,
+    designCode: slide.code,
+    fabric: slide.fabric || '',
+    description: slide.description || '',
+    basePrice: Number(slide.basePrice ?? slide.retailPrice ?? 0) || 0,
+    retailPrice: Number(slide.retailPrice ?? slide.basePrice ?? 0) || 0,
+    wholesalePrice: Number(slide.wholesalePrice ?? 0) || 0,
+    additionalPrices: slide.additionalPrices || [],
+    catalogueName: slide.catalogueName || '',
+    catalogueId: slide.catalogueId,
+    createdAt: Date.now()
   };
 }
 
@@ -61,8 +65,8 @@ export const OrderDesignViewer: React.FC<Props> = ({ slides, index, onIndexChang
   const slide = slides[index];
   const startX = useRef<number | null>(null);
   const startY = useRef<number | null>(null);
-  const [sending, setSending] = useState(false);
   const [shareDesigns, setShareDesigns] = useState<TextileDesign[] | null>(null);
+  const [fullReady, setFullReady] = useState(false);
 
   const go = (delta: number) => {
     const next = Math.min(slides.length - 1, Math.max(0, index + delta));
@@ -70,15 +74,25 @@ export const OrderDesignViewer: React.FC<Props> = ({ slides, index, onIndexChang
   };
 
   useEffect(() => {
-    const urls = [index - 1, index, index + 1, index + 2]
-      .map(position => slides[position])
-      .filter(Boolean)
-      .map(viewSrc)
-      .filter(Boolean);
-    for (const src of urls) {
-      const img = new Image();
-      img.src = src;
-    }
+    setFullReady(false);
+  }, [slide?.key]);
+
+  useEffect(() => {
+    [index - 1, index, index + 1].forEach(position => {
+      const item = slides[position];
+      if (!item) return;
+      const thumb = viewSrc(item);
+      if (thumb) {
+        const img = new Image();
+        img.decoding = 'async';
+        img.src = thumb;
+      }
+      if ((position === index || position === index + 1) && item.imageFull && item.imageFull !== thumb) {
+        const full = new Image();
+        full.decoding = 'async';
+        full.src = item.imageFull;
+      }
+    });
   }, [index, slides]);
 
   useEffect(() => {
@@ -107,30 +121,14 @@ export const OrderDesignViewer: React.FC<Props> = ({ slides, index, onIndexChang
     go(dx < 0 ? 1 : -1);
   };
 
-  const shareOnWhatsApp = async () => {
-    if (sending || shareDesigns) return;
+  const shareOnWhatsApp = () => {
+    if (shareDesigns) return;
     const orderSlides = slides.filter(item => item.designId || item.image);
     if (!orderSlides.length) {
       alert('This order has no designs to send.');
       return;
     }
-    setSending(true);
-    try {
-      const designs = await Promise.all(orderSlides.map(async (item, position) => {
-        if (!item.designId) return asShareDesign(item, null, position);
-        try {
-          const fetched = await designsApi.getById(item.designId);
-          return asShareDesign(item, fetched, position);
-        } catch {
-          return asShareDesign(item, null, position);
-        }
-      }));
-      setShareDesigns(designs);
-    } catch (error: any) {
-      alert(error?.message || 'Could not open the WhatsApp details.');
-    } finally {
-      setSending(false);
-    }
+    setShareDesigns(orderSlides.map(asShareDesign));
   };
 
   if (!slide) return null;
@@ -141,11 +139,10 @@ export const OrderDesignViewer: React.FC<Props> = ({ slides, index, onIndexChang
       <div className="flex items-center justify-between gap-2 px-3 py-3 text-white">
         <button
           type="button"
-          onClick={() => void shareOnWhatsApp()}
-          disabled={sending}
-          className="inline-flex items-center gap-2 rounded-full bg-green-600 px-3 py-2 text-xs font-black uppercase disabled:opacity-60"
+          onClick={shareOnWhatsApp}
+          className="inline-flex items-center gap-2 rounded-full bg-green-600 px-3 py-2 text-xs font-black uppercase"
         >
-          {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <MessageCircle className="w-4 h-4" />}
+          <MessageCircle className="w-4 h-4" />
           WhatsApp ({slides.length})
         </button>
         <p className="text-sm font-bold">{index + 1} / {slides.length}</p>
@@ -167,7 +164,19 @@ export const OrderDesignViewer: React.FC<Props> = ({ slides, index, onIndexChang
           </button>
         )}
         {src ? (
-          <img src={src} alt={slide.name} className="max-h-full max-w-full object-contain select-none" draggable={false} />
+          <div className="relative max-h-full max-w-full">
+            <img src={src} alt={slide.name} className="max-h-full max-w-full object-contain select-none" draggable={false} decoding="async" />
+            {slide.imageFull && slide.imageFull !== src && (
+              <img
+                src={slide.imageFull}
+                alt=""
+                className={`absolute inset-0 m-auto max-h-full max-w-full object-contain select-none transition-opacity duration-150 ${fullReady ? 'opacity-100' : 'opacity-0'}`}
+                draggable={false}
+                decoding="async"
+                onLoad={() => setFullReady(true)}
+              />
+            )}
+          </div>
         ) : (
           <p className="text-white/70 text-sm">No photo for this design</p>
         )}

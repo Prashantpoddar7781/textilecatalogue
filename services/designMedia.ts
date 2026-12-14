@@ -16,9 +16,18 @@ export function designFullSrc(design: Pick<TextileDesign, 'id' | 'image'> & { im
   if (isUsableImageSrc(design.imageFull) && design.imageFull !== design.imageThumb) {
     return design.imageFull as string;
   }
-  if (isUsableImageSrc(design.image) && design.image.startsWith('http')) return design.image;
-  if (isUsableImageSrc(design.image) && design.image.startsWith('data:')) return design.image;
-  return `${API_BASE_URL}/designs/${design.id}/media/full?proxy=1`;
+  const image = design.image || '';
+  if (image.startsWith('data:')) return image;
+  if (image.startsWith('http') && image !== design.imageThumb) return image;
+  if (design.id) return `${API_BASE_URL}/designs/${design.id}/media/full?proxy=1`;
+  return image.startsWith('http') ? image : '';
+}
+
+const shareObjectUrls = new Map<string, Promise<string>>();
+const retainedShareUrls = new Set<string>();
+
+export function isRetainedShareUrl(url: string) {
+  return retainedShareUrls.has(url);
 }
 
 /**
@@ -30,12 +39,34 @@ export async function loadImageForCanvas(src: string, designId?: string): Promis
   try {
     return await decodeImageElement(objectUrl);
   } catch (error) {
-    if (objectUrl.startsWith('blob:')) URL.revokeObjectURL(objectUrl);
+    if (objectUrl.startsWith('blob:')) {
+      retainedShareUrls.delete(objectUrl);
+      URL.revokeObjectURL(objectUrl);
+      shareObjectUrls.delete(`${designId || ''}|${src}`);
+    }
     throw error;
   }
 }
 
 async function fetchShareImageObjectUrl(src: string, designId?: string): Promise<string> {
+  if (src.startsWith('data:') || src.startsWith('blob:')) return src;
+  const key = `${designId || ''}|${src}`;
+  const cached = shareObjectUrls.get(key);
+  if (cached) return cached;
+  const pending = fetchShareImageUncached(src, designId).then((url) => {
+    if (url.startsWith('blob:')) retainedShareUrls.add(url);
+    return url;
+  });
+  shareObjectUrls.set(key, pending);
+  try {
+    return await pending;
+  } catch (error) {
+    shareObjectUrls.delete(key);
+    throw error;
+  }
+}
+
+async function fetchShareImageUncached(src: string, designId?: string): Promise<string> {
   if (src.startsWith('data:') || src.startsWith('blob:')) return src;
   if (!src && !designId) throw new Error('Missing image source');
 
@@ -117,6 +148,6 @@ export async function imageSrcToJpegDataUrl(src?: string | null, designId?: stri
   } catch {
     return raw.startsWith('data:image') ? raw : null;
   } finally {
-    if (objectUrl.startsWith('blob:')) URL.revokeObjectURL(objectUrl);
+    if (objectUrl.startsWith('blob:') && !retainedShareUrls.has(objectUrl)) URL.revokeObjectURL(objectUrl);
   }
 }

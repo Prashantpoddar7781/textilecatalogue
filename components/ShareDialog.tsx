@@ -5,7 +5,7 @@ import { TextileDesign, ShareOptions } from '../types';
 import { LABEL_FONT_SIZES, LabelFontSize, labelFontScale, loadSharePreferences, saveSharePreferences } from '../services/sharePreferences';
 import { resolveAttachedPrice } from '../utils/shareAttachDetails';
 import { isNativeAndroid, openWhatsAppWithText, shareImagesNative, downloadBlob } from '../services/nativeApp';
-import { designFullSrc, loadImageForCanvas } from '../services/designMedia';
+import { designFullSrc, isRetainedShareUrl, isUsableImageSrc, loadImageForCanvas } from '../services/designMedia';
 
 /** Which image to use per design when generating WhatsApp assets (original / variant index / all). */
 function getShareJobs(
@@ -91,10 +91,14 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
 
     const updatePreview = async () => {
       try {
-        const image = await cachedPreviewImage(first.design, first.imageUrl);
+        const choice = imageChoice[first.design.id] ?? 'original';
+        const previewSrc = choice === 'original' && isUsableImageSrc(first.design.imageThumb)
+          ? first.design.imageThumb as string
+          : first.imageUrl;
+        const image = await cachedPreviewImage(first.design, previewSrc);
         if (cancelled) return;
-        // The photo is already decoded. Only the label is redrawn, at preview size.
-        const blob = await generateBrandedImage(first.design, first.imageUrl, {
+        // The small photo is already decoded. Only the label is redrawn.
+        const blob = await generateBrandedImage(first.design, previewSrc, {
           maxEdge: 640,
           jpegQuality: 0.72,
           sourceImage: image
@@ -116,7 +120,29 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
     return () => {
       cancelled = true;
     };
-  }, [options, shareJobs, selectedPriceType, labelFontSize]);
+  }, [options, shareJobs, selectedPriceType, labelFontSize, imageChoice]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let cursor = 0;
+    const jobs = shareJobs;
+    const pump = async () => {
+      while (!cancelled && cursor < jobs.length) {
+        const job = jobs[cursor];
+        cursor += 1;
+        try {
+          await loadImageForCanvas(job.imageUrl, job.design.id);
+        } catch {
+          // The send button loads this photo again if it is still missing.
+        }
+      }
+    };
+    void pump();
+    void pump();
+    return () => {
+      cancelled = true;
+    };
+  }, [shareJobs]);
 
   const cachedPreviewImage = async (design: TextileDesign, imageUrl: string) => {
     const source = imageUrl || designFullSrc(design);
@@ -126,7 +152,7 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
       if (current.image) return current.image;
       if (current.pending) return current.pending;
     }
-    if (current?.image && current.image.src.startsWith('blob:')) {
+    if (current?.image?.src.startsWith('blob:') && !isRetainedShareUrl(current.image.src)) {
       URL.revokeObjectURL(current.image.src);
     }
     const pending = loadImageForCanvas(source, design.id);
@@ -156,7 +182,7 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
     const img = exportOpts?.sourceImage
       || (cached?.key === cacheKey ? cached.image : undefined)
       || await loadImageForCanvas(source, design.id);
-    const objectUrlToRevoke = img.src.startsWith('blob:') && img !== cached?.image && img !== exportOpts?.sourceImage
+    const objectUrlToRevoke = img.src.startsWith('blob:') && !isRetainedShareUrl(img.src) && img !== cached?.image && img !== exportOpts?.sourceImage
       ? img.src
       : null;
 

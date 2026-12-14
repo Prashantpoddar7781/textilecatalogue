@@ -19,9 +19,10 @@ function designTitle(line: { designName?: string | null; designCode?: string | n
   return code || 'Design';
 }
 
-function orderImageSrc(image?: string | null, designId?: string | null) {
-  if (isUsableImageSrc(image)) return image as string;
-  if (designId) return `${API_BASE_URL}/designs/${designId}/media/thumb`;
+function orderThumbSrc(line: { image?: string | null; imageThumb?: string | null; designId?: string | null }) {
+  if (isUsableImageSrc(line.imageThumb)) return line.imageThumb as string;
+  if (isUsableImageSrc(line.image) && String(line.image).startsWith('http')) return line.image as string;
+  if (line.designId) return `${API_BASE_URL}/designs/${line.designId}/media/thumb`;
   return '';
 }
 
@@ -33,22 +34,43 @@ function orderDesignRows(order: Order) {
       designId: line.designId,
       name: designTitle(line),
       code: line.designCode && line.designCode !== line.designName ? line.designCode : '',
-      image: orderImageSrc(line.image, line.designId),
+      image: orderThumbSrc(line),
+      imageFull: isUsableImageSrc(line.imageFull) ? line.imageFull || '' : '',
       quantity: line.quantity,
       fabric: line.fabric || '',
+      description: line.description || '',
+      catalogueName: line.catalogueName || '',
+      catalogueId: line.catalogueId || '',
+      basePrice: line.basePrice,
+      retailPrice: line.retailPrice,
+      wholesalePrice: line.wholesalePrice,
+      additionalPrices: line.additionalPrices || [],
       remarks: line.remarks || '',
       completed: Boolean(line.completed)
     }));
   }
-  if (order.design || order.designId) {
+  const linked = order.design;
+  if (linked || order.designId) {
     return [{
-      key: order.designId || order.design?.id || order.id,
-      designId: order.designId || order.design?.id,
-      name: order.design?.name || 'Design',
-      code: '',
-      image: orderImageSrc(order.design?.image, order.designId || order.design?.id),
+      key: order.designId || linked?.id || order.id,
+      designId: order.designId || linked?.id,
+      name: linked?.name || 'Design',
+      code: linked?.designCode || '',
+      image: orderThumbSrc({
+        image: linked?.image,
+        imageThumb: linked?.imageThumb,
+        designId: order.designId || linked?.id
+      }),
+      imageFull: isUsableImageSrc(linked?.imageFull) ? linked?.imageFull || '' : '',
       quantity: order.quantity,
-      fabric: order.design?.fabric || '',
+      fabric: linked?.fabric || '',
+      description: linked?.description || '',
+      catalogueName: linked?.catalogueName || '',
+      catalogueId: linked?.catalogueId || '',
+      basePrice: linked?.basePrice,
+      retailPrice: linked?.retailPrice,
+      wholesalePrice: linked?.wholesalePrice,
+      additionalPrices: linked?.additionalPrices || [],
       remarks: '',
       completed: order.status === 'completed'
     }];
@@ -234,6 +256,10 @@ export const OrdersPage: React.FC<Props> = ({ onBack, firmName }) => {
   const viewingOrder = useMemo(
     () => (viewingId ? orders.find(order => order.id === viewingId) || null : null),
     [orders, viewingId]
+  );
+  const viewingSlides = useMemo(
+    () => (viewingOrder ? orderDesignRows(viewingOrder) : []),
+    [viewingOrder]
   );
 
   const counts = useMemo(() => ({
@@ -732,7 +758,7 @@ export const OrdersPage: React.FC<Props> = ({ onBack, firmName }) => {
                 <h2 className="text-lg font-black text-gray-900 truncate">{viewingOrder.buyerName}</h2>
                 <p className="text-xs font-semibold text-gray-500">
                   {viewingOrder.orderNumber ? `Order #${viewingOrder.orderNumber}` : 'Order'}
-                  {` · ${orderDesignRows(viewingOrder).length} design${orderDesignRows(viewingOrder).length === 1 ? '' : 's'}`}
+                  {` · ${viewingSlides.length} design${viewingSlides.length === 1 ? '' : 's'}`}
                   {` · Qty ${viewingOrder.quantity}`}
                 </p>
               </div>
@@ -741,9 +767,9 @@ export const OrdersPage: React.FC<Props> = ({ onBack, firmName }) => {
               </button>
             </div>
             <div className="flex-1 overflow-y-auto p-4 space-y-2">
-              {orderDesignRows(viewingOrder).length === 0 ? (
+              {viewingSlides.length === 0 ? (
                 <p className="text-sm text-gray-500">No designs on this order.</p>
-              ) : orderDesignRows(viewingOrder).map((line, lineIndex) => (
+              ) : viewingSlides.map((line, lineIndex) => (
                 <button
                   key={line.key}
                   type="button"
@@ -751,7 +777,7 @@ export const OrdersPage: React.FC<Props> = ({ onBack, firmName }) => {
                   className="flex w-full items-center gap-3 rounded-2xl border border-gray-100 bg-gray-50 p-3 text-left hover:border-indigo-200"
                 >
                   {line.image ? (
-                    <img src={line.image} alt={line.name} className="h-16 w-16 rounded-xl object-cover bg-white" />
+                    <img src={line.image} alt={line.name} className="h-16 w-16 rounded-xl object-cover bg-white" loading="lazy" decoding="async" />
                   ) : (
                     <div className="h-16 w-16 rounded-xl bg-white border border-gray-100" />
                   )}
@@ -784,8 +810,8 @@ export const OrdersPage: React.FC<Props> = ({ onBack, firmName }) => {
       )}
       {viewingOrder && designViewerIndex != null && (
         <OrderDesignViewer
-          slides={orderDesignRows(viewingOrder)}
-          index={Math.min(designViewerIndex, Math.max(orderDesignRows(viewingOrder).length - 1, 0))}
+          slides={viewingSlides}
+          index={Math.min(designViewerIndex, Math.max(viewingSlides.length - 1, 0))}
           onIndexChange={setDesignViewerIndex}
           onClose={() => setDesignViewerIndex(null)}
           firmName={firmName}

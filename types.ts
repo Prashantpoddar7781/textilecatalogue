@@ -179,9 +179,16 @@ export interface Order {
     designName?: string | null;
     designCode?: string | null;
     image?: string | null;
+    imageThumb?: string | null;
+    imageFull?: string | null;
     fabric?: string | null;
+    description?: string | null;
+    catalogueId?: string | null;
+    catalogueName?: string | null;
     basePrice?: number | null;
     retailPrice?: number | null;
+    wholesalePrice?: number | null;
+    additionalPrices?: AdditionalPrice[] | null;
     quantity: number;
     remarks?: string | null;
     completed?: boolean;

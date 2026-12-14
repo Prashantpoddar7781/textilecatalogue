@@ -7,7 +7,7 @@ import { requireActiveSubscription } from '../middleware/subscription.js';
 import { allocateNextInvoiceNumber } from '../utils/orderBilling.js';
 import { normalizeTransactionType, DEFAULT_SALES_TRANSACTION_TYPE, getGstDefaultsForTransactionType } from '../constants/erpTransactionTypes.js';
 import { allocateNextTypeBillNumber } from '../utils/transactionBilling.js';
-import { publicImageRef } from '../utils/designImages.js';
+import { isPublicImageUrl, publicImageRef } from '../utils/designImages.js';
 
 const router = express.Router();
 const prisma = new PrismaClient();
@@ -31,14 +31,29 @@ const orderInclude = {
   }
 };
 
+function httpImage(value) {
+  return isPublicImageUrl(value) ? String(value).trim() : '';
+}
+
 function presentOrderLine(line, design) {
-  const image = publicImageRef(line?.image);
+  const stored = publicImageRef(line?.image);
+  const thumb = httpImage(design?.imageThumb) || (stored.startsWith('http') ? stored : '');
+  const full = httpImage(design?.imageFull);
   return {
     ...line,
     designName: design?.name || line?.designName || null,
     designCode: line?.designCode || design?.designCode || null,
     fabric: line?.fabric || design?.fabric || null,
-    image: image.startsWith('http') ? image : ''
+    description: design?.description || line?.description || null,
+    basePrice: line?.basePrice ?? design?.basePrice ?? design?.retailPrice ?? null,
+    retailPrice: line?.retailPrice ?? design?.retailPrice ?? design?.basePrice ?? null,
+    wholesalePrice: line?.wholesalePrice ?? design?.wholesalePrice ?? null,
+    additionalPrices: Array.isArray(design?.additionalPrices) ? design.additionalPrices : (line?.additionalPrices || []),
+    catalogueId: design?.catalogue?.id || design?.catalogueId || line?.catalogueId || null,
+    catalogueName: design?.catalogue?.name || line?.catalogueName || null,
+    image: thumb,
+    imageThumb: thumb,
+    imageFull: full
   };
 }
 
@@ -51,12 +66,23 @@ function presentOrder(order, designsById = new Map()) {
     ))
     : order.orderLines;
   const linked = order.designId ? designsById.get(order.designId) : null;
+  const source = linked || order.design;
+  const thumb = httpImage(source?.imageThumb);
+  const full = httpImage(source?.imageFull);
   const design = order.design || linked
     ? {
         id: order.design?.id || linked?.id || order.designId,
         name: linked?.name || order.design?.name || null,
-        fabric: order.design?.fabric || linked?.fabric || null,
-        image: ''
+        fabric: order.design?.fabric || linked?.fabric || source?.fabric || null,
+        description: source?.description || null,
+        catalogueId: source?.catalogue?.id || source?.catalogueId || null,
+        catalogueName: source?.catalogue?.name || null,
+        basePrice: source?.basePrice ?? source?.retailPrice ?? null,
+        retailPrice: source?.retailPrice ?? source?.basePrice ?? null,
+        additionalPrices: Array.isArray(source?.additionalPrices) ? source.additionalPrices : [],
+        image: thumb,
+        imageThumb: thumb,
+        imageFull: full
       }
     : order.design;
   return {
@@ -77,11 +103,31 @@ async function presentOrders(orders) {
   const designs = ids.size
     ? await prisma.design.findMany({
         where: { id: { in: [...ids] } },
-        select: { id: true, name: true, designCode: true, fabric: true }
+        select: {
+          id: true,
+          name: true,
+          designCode: true,
+          fabric: true,
+          description: true,
+          imageThumb: true,
+          imageFull: true,
+          basePrice: true,
+          retailPrice: true,
+          wholesalePrice: true,
+          additionalPrices: true,
+          catalogueId: true,
+          catalogue: { select: { id: true, name: true } }
+        }
       })
     : [];
   const designsById = new Map(designs.map((design) => [design.id, design]));
   return orders.map((order) => presentOrder(order, designsById));
+}
+
+async function presentedOrder(order) {
+  if (!order) return null;
+  const [row] = await presentOrders([order]);
+  return row;
 }
 
 function designImageForOrder(design) {
@@ -359,7 +405,7 @@ router.post('/public', [
         include: orderInclude
       });
 
-      return res.status(200).json({ order: presentOrder(order) });
+      return res.status(200).json({ order: await presentedOrder(order) });
     }
 
     const order = await prisma.$transaction(async (tx) => {
@@ -382,7 +428,7 @@ router.post('/public', [
       });
     });
 
-    res.status(201).json({ order: presentOrder(order) });
+    res.status(201).json({ order: await presentedOrder(order) });
   } catch (error) {
     next(error);
   }
@@ -434,7 +480,7 @@ router.get('/public', async (req, res, next) => {
     const orderSessionId = optionalString(req.query.orderSessionId);
     if (!token) return res.status(400).json({ error: 'token is required' });
     const { order } = await loadPublicSessionOrder(token, orderSessionId);
-    res.json({ order: order ? presentOrder(order) : null });
+    res.json({ order: order ? await presentedOrder(order) : null });
   } catch (error) {
     if (error.status) return res.status(error.status).json({ error: error.message });
     next(error);
@@ -497,7 +543,7 @@ router.put('/public', [
       include: orderInclude
     });
 
-    res.json({ order: presentOrder(updated) });
+    res.json({ order: await presentedOrder(updated) });
   } catch (error) {
     if (error.status) return res.status(error.status).json({ error: error.message });
     next(error);
@@ -552,7 +598,7 @@ router.post('/manual', authenticateToken, requireActiveSubscription, [
         });
       });
 
-      return res.status(201).json({ order: presentOrder(order) });
+      return res.status(201).json({ order: await presentedOrder(order) });
     }
 
     const lines = req.body.lines;
@@ -634,7 +680,8 @@ router.post('/manual', authenticateToken, requireActiveSubscription, [
       });
     });
 
-    return res.status(201).json({ order: presentOrder(order), orders: [presentOrder(order)], manualBatchId: batchId });
+    const presented = await presentedOrder(order);
+    return res.status(201).json({ order: presented, orders: [presented], manualBatchId: batchId });
   } catch (error) {
     next(error);
   }
@@ -722,7 +769,7 @@ router.post('/erp-sales', authenticateToken, requireActiveSubscription, [
       });
     });
 
-    res.status(201).json({ order: presentOrder(order) });
+    res.status(201).json({ order: await presentedOrder(order) });
   } catch (error) {
     next(error);
   }
@@ -1024,7 +1071,7 @@ router.put('/:id', authenticateToken, requireActiveSubscription, async (req, res
       include: orderInclude
     });
 
-    res.json({ order: presentOrder(order) });
+    res.json({ order: await presentedOrder(order) });
   } catch (error) {
     if (error.status) {
       return res.status(error.status).json({ error: error.message });
@@ -1063,12 +1110,12 @@ router.put('/:id/status', authenticateToken, requireActiveSubscription, [
     }
 
     if (existing.status === status) {
-      return res.json({ order: presentOrder(existing) });
+      return res.json({ order: await presentedOrder(existing) });
     }
 
     const statusRank = { waiting_approval: 0, pending: 1, completed: 2 };
     if ((statusRank[existing.status] ?? 0) > (statusRank[status] ?? 0)) {
-      return res.json({ order: presentOrder(existing) });
+      return res.json({ order: await presentedOrder(existing) });
     }
 
     const updated = await prisma.$transaction(async (tx) => {
@@ -1116,7 +1163,7 @@ router.put('/:id/status', authenticateToken, requireActiveSubscription, [
       return order;
     });
 
-    res.json({ order: presentOrder(updated) });
+    res.json({ order: await presentedOrder(updated) });
   } catch (error) {
     next(error);
   }
@@ -1180,7 +1227,7 @@ router.put('/:id/lines/:lineIndex/completion', authenticateToken, requireActiveS
       });
     });
 
-    res.json({ order: presentOrder(updated) });
+    res.json({ order: await presentedOrder(updated) });
   } catch (error) {
     next(error);
   }
@@ -1229,7 +1276,7 @@ router.post('/drafts/:id/confirm', authenticateToken, requireActiveSubscription,
       data: { status: 'confirmed' }
     });
 
-    res.json({ orders: createdOrders.map(presentOrder) });
+    res.json({ orders: await presentOrders(createdOrders) });
   } catch (error) {
     next(error);
   }
