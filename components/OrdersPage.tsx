@@ -498,12 +498,13 @@ export const OrdersPage: React.FC<Props> = ({ onBack, firmName }) => {
                       <div className="w-12 h-12 rounded-lg bg-amber-50 flex items-center justify-center border border-amber-100">
                         <Package className="w-6 h-6 text-amber-700" />
                       </div>
-                    ) : hasGroupedLines && orderImageSrc(orderLines[0]?.image, orderLines[0]?.designId) ? (
+                    ) : hasGroupedLines && orderThumbSrc(orderLines[0] || {}) ? (
                       <div className="relative">
                         <img
-                          src={orderImageSrc(orderLines[0]?.image, orderLines[0]?.designId)}
+                          src={orderThumbSrc(orderLines[0] || {})}
                           alt={orderLines[0].designName || 'Design'}
                           className="w-12 h-12 rounded-lg object-cover"
+                          decoding="async"
                         />
                         {orderLines.length > 1 && (
                           <span className="absolute -right-2 -top-2 rounded-full bg-indigo-600 px-1.5 py-0.5 text-[10px] font-black text-white">
@@ -511,11 +512,12 @@ export const OrdersPage: React.FC<Props> = ({ onBack, firmName }) => {
                           </span>
                         )}
                       </div>
-                    ) : orderImageSrc(order.design?.image, order.designId || order.design?.id) ? (
+                    ) : orderThumbSrc({ image: order.design?.image, imageThumb: order.design?.imageThumb, designId: order.designId || order.design?.id }) ? (
                       <img
-                        src={orderImageSrc(order.design?.image, order.designId || order.design?.id)}
+                        src={orderThumbSrc({ image: order.design?.image, imageThumb: order.design?.imageThumb, designId: order.designId || order.design?.id })}
                         alt={order.design?.name || 'Design'}
                         className="w-12 h-12 rounded-lg object-cover"
+                        decoding="async"
                       />
                     ) : (
                       <div className="w-12 h-12 rounded-lg bg-gray-100 flex items-center justify-center text-xs text-gray-400 font-bold">
@@ -570,8 +572,8 @@ export const OrdersPage: React.FC<Props> = ({ onBack, firmName }) => {
                         <p className="text-[10px] font-black uppercase tracking-wide text-gray-500">Design lines</p>
                         {orderLines.map((line, idx) => (
                           <div key={`${line.designId}-${idx}`} className="flex items-center gap-2 rounded-lg bg-white p-2">
-                            {orderImageSrc(line.image, line.designId) && (
-                              <img src={orderImageSrc(line.image, line.designId)} alt={line.designName || 'Design'} className="h-9 w-9 rounded-md object-cover" />
+                            {orderThumbSrc(line) && (
+                              <img src={orderThumbSrc(line)} alt={line.designName || 'Design'} className="h-9 w-9 rounded-md object-cover" decoding="async" />
                             )}
                             <div className="min-w-0 flex-1">
                               <p className={`font-semibold break-words ${line.completed ? 'text-green-700 line-through decoration-green-500' : 'text-gray-800'}`}>
