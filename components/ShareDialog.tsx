@@ -122,28 +122,6 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
     };
   }, [options, shareJobs, selectedPriceType, labelFontSize, imageChoice]);
 
-  useEffect(() => {
-    let cancelled = false;
-    let cursor = 0;
-    const jobs = shareJobs;
-    const pump = async () => {
-      while (!cancelled && cursor < jobs.length) {
-        const job = jobs[cursor];
-        cursor += 1;
-        try {
-          await loadImageForCanvas(job.imageUrl, job.design.id);
-        } catch {
-          // The send button loads this photo again if it is still missing.
-        }
-      }
-    };
-    void pump();
-    void pump();
-    return () => {
-      cancelled = true;
-    };
-  }, [shareJobs]);
-
   const cachedPreviewImage = async (design: TextileDesign, imageUrl: string) => {
     const source = imageUrl || designFullSrc(design);
     const key = `${design.id}|${source}`;
@@ -265,55 +243,53 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
           return out;
         };
 
-        ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif`;
+        const labelFont = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif`;
+        ctx.font = labelFont;
         ctx.fillStyle = '#ffffff';
         ctx.textBaseline = 'top';
 
         const innerW = width - padding * 2;
         const colGap = Math.max(12, Math.round(fontSize * 0.75));
         const hasRight = rightItems.length > 0;
+        const hasLeft = leftItems.length > 0;
+        const measure = (text: string) => ctx.measureText(text).width;
         const widest = (items: { text: string; wrap: boolean }[]) => items.reduce(
-          (max, item) => item.wrap ? max : Math.max(max, ctx.measureText(item.text).width),
+          (max, item) => item.wrap ? max : Math.max(max, measure(item.text)),
           0
         );
         const leftNeed = widest(leftItems);
         const rightNeed = widest(rightItems);
-        const defaultLeft = hasRight ? Math.floor((innerW - colGap) * 0.54) : innerW;
-        const defaultRight = hasRight ? innerW - colGap - defaultLeft : 0;
-        const fitsSideBySide = hasRight && leftNeed + colGap + rightNeed <= innerW;
         let leftColW = innerW;
         let rightColW = 0;
-        if (fitsSideBySide) {
-          if (leftNeed <= defaultLeft && rightNeed <= defaultRight) {
-            leftColW = defaultLeft;
-            rightColW = defaultRight;
-          } else {
-            rightColW = Math.min(innerW - colGap, Math.ceil(rightNeed));
+        if (hasRight && hasLeft) {
+          if (leftNeed + colGap + rightNeed <= innerW) {
+            rightColW = Math.max(rightNeed, Math.floor((innerW - colGap) * 0.46));
             leftColW = innerW - colGap - rightColW;
             if (leftColW < leftNeed) {
-              leftColW = Math.ceil(leftNeed);
+              leftColW = leftNeed;
               rightColW = innerW - colGap - leftColW;
             }
+          } else {
+            const share = Math.max(leftNeed + rightNeed, 1);
+            leftColW = Math.max(48, Math.floor((innerW - colGap) * (leftNeed / share)));
+            rightColW = innerW - colGap - leftColW;
           }
+        } else if (hasRight) {
+          rightColW = innerW;
+          leftColW = 0;
         }
 
-        const expand = (items: { text: string; wrap: boolean }[], maxW: number) => {
-          const out: string[] = [];
-          items.forEach(item => {
-            if (item.wrap) out.push(...wrapParagraph(item.text, maxW));
-            else out.push(item.text);
-          });
-          return out;
-        };
+        const leftLines: string[] = [];
+        const rightLines: string[] = [];
+        leftItems.forEach(item => {
+          if (item.wrap) leftLines.push(...wrapParagraph(item.text, Math.max(48, leftColW || innerW)));
+          else leftLines.push(item.text);
+        });
+        rightItems.forEach(item => {
+          rightLines.push(item.text);
+        });
 
-        const stacked: { text: string; align: 'left' | 'right' }[] = [];
-        if (!fitsSideBySide && hasRight) {
-          expand(leftItems, innerW).forEach(text => stacked.push({ text, align: 'left' }));
-          expand(rightItems, innerW).forEach(text => stacked.push({ text, align: 'right' }));
-        }
-        const leftWrapped = fitsSideBySide || !hasRight ? expand(leftItems, leftColW) : [];
-        const rightWrapped = fitsSideBySide ? expand(rightItems, rightColW) : [];
-        const textLineCount = Math.max(leftWrapped.length, rightWrapped.length, stacked.length, 1);
+        const textLineCount = Math.max(leftLines.length, rightLines.length, 1);
         const bannerH = Math.max(
           Math.round(width * 0.12),
           padding * 2 + textLineCount * lineHeight
@@ -330,44 +306,30 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
         ctx.fillStyle = '#000000';
         ctx.fillRect(0, photoH, width, bannerH);
 
-        const labelFont = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif`;
         ctx.font = labelFont;
         ctx.fillStyle = '#ffffff';
         ctx.textBaseline = 'top';
 
-        const drawFitted = (text: string, align: 'left' | 'right', x: number, y: number, maxW: number) => {
+        for (let row = 0; row < textLineCount; row += 1) {
+          const leftText = leftLines[row] || '';
+          const rightText = rightLines[row] || '';
+          const y = photoH + padding + row * lineHeight;
           ctx.font = labelFont;
-          const measured = ctx.measureText(text).width;
-          if (measured <= maxW || measured <= 0) {
-            ctx.textAlign = align;
-            ctx.fillText(text, x, y);
-            return;
+          const leftW = leftText ? measure(leftText) : 0;
+          const rightW = rightText ? measure(rightText) : 0;
+          const used = leftW + (leftText && rightText ? colGap : 0) + rightW;
+          const drawSize = used > innerW && used > 0
+            ? Math.max(12, Math.floor(fontSize * (innerW - (leftText && rightText ? colGap : 0)) / (leftW + rightW)))
+            : fontSize;
+          ctx.font = `600 ${drawSize}px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif`;
+          if (leftText) {
+            ctx.textAlign = 'left';
+            ctx.fillText(leftText, padding, y);
           }
-          const fitted = Math.max(12, Math.floor(fontSize * (maxW / measured)));
-          ctx.font = `600 ${fitted}px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif`;
-          ctx.textAlign = align;
-          ctx.fillText(text, x, y);
-          ctx.font = labelFont;
-        };
-
-        let yLeft = photoH + padding;
-        let yRight = photoH + padding;
-        if (stacked.length) {
-          const edge = Math.max(8, Math.round(width * 0.015));
-          stacked.forEach(row => {
-            const y = yLeft;
-            drawFitted(row.text, row.align, row.align === 'right' ? width - edge : edge, y, width - edge * 2);
-            yLeft += lineHeight;
-          });
-        } else {
-          leftWrapped.forEach(line => {
-            drawFitted(line, 'left', padding, yLeft, leftColW);
-            yLeft += lineHeight;
-          });
-          rightWrapped.forEach(line => {
-            drawFitted(line, 'right', width - padding, yRight, rightColW);
-            yRight += lineHeight;
-          });
+          if (rightText) {
+            ctx.textAlign = 'right';
+            ctx.fillText(rightText, width - padding, y);
+          }
         }
 
         ctx.textAlign = 'left';
