@@ -222,26 +222,8 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
             design.description.length > maxDescLength
               ? design.description.substring(0, maxDescLength) + '...'
               : design.description;
-          leftItems.push({ text: desc, wrap: true });
+          leftItems.push({ text: desc, wrap: false });
         }
-
-        const wrapParagraph = (text: string, maxW: number): string[] => {
-          const words = text.split(' ');
-          const out: string[] = [];
-          let currentLine = '';
-          words.forEach(word => {
-            const testLine = currentLine + (currentLine ? ' ' : '') + word;
-            const metrics = ctx.measureText(testLine);
-            if (metrics.width > maxW && currentLine) {
-              out.push(currentLine);
-              currentLine = word;
-            } else {
-              currentLine = testLine;
-            }
-          });
-          if (currentLine) out.push(currentLine);
-          return out;
-        };
 
         const labelFont = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif`;
         ctx.font = labelFont;
@@ -249,47 +231,31 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
         ctx.textBaseline = 'top';
 
         const innerW = width - padding * 2;
-        const colGap = Math.max(12, Math.round(fontSize * 0.75));
-        const hasRight = rightItems.length > 0;
-        const hasLeft = leftItems.length > 0;
+        const colGap = Math.max(16, Math.round(fontSize * 0.55));
         const measure = (text: string) => ctx.measureText(text).width;
-        const widest = (items: { text: string; wrap: boolean }[]) => items.reduce(
-          (max, item) => item.wrap ? max : Math.max(max, measure(item.text)),
-          0
-        );
-        const leftNeed = widest(leftItems);
-        const rightNeed = widest(rightItems);
-        let leftColW = innerW;
-        let rightColW = 0;
-        if (hasRight && hasLeft) {
-          if (leftNeed + colGap + rightNeed <= innerW) {
-            rightColW = Math.max(rightNeed, Math.floor((innerW - colGap) * 0.46));
-            leftColW = innerW - colGap - rightColW;
-            if (leftColW < leftNeed) {
-              leftColW = leftNeed;
-              rightColW = innerW - colGap - leftColW;
-            }
-          } else {
-            const share = Math.max(leftNeed + rightNeed, 1);
-            leftColW = Math.max(48, Math.floor((innerW - colGap) * (leftNeed / share)));
-            rightColW = innerW - colGap - leftColW;
+        const leftLines = leftItems.map(item => item.text);
+        const rightLines = rightItems.map(item => item.text);
+        const slots: { left: string; right: string }[] = [];
+        let widestLine = 0;
+        const pairCount = Math.max(leftLines.length, rightLines.length);
+        for (let i = 0; i < pairCount; i += 1) {
+          const left = leftLines[i] || '';
+          const right = rightLines[i] || '';
+          const leftW = left ? measure(left) : 0;
+          const rightW = right ? measure(right) : 0;
+          widestLine = Math.max(widestLine, leftW, rightW);
+          if (left && right && leftW + colGap + rightW > innerW) {
+            slots.push({ left, right: '' });
+            slots.push({ left: '', right });
+          } else if (left || right) {
+            slots.push({ left, right });
           }
-        } else if (hasRight) {
-          rightColW = innerW;
-          leftColW = 0;
         }
+        const fitScale = widestLine > innerW && widestLine > 0 ? innerW / widestLine : 1;
+        const drawSize = Math.max(12, Math.round(fontSize * fitScale));
+        const drawFont = `600 ${drawSize}px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif`;
 
-        const leftLines: string[] = [];
-        const rightLines: string[] = [];
-        leftItems.forEach(item => {
-          if (item.wrap) leftLines.push(...wrapParagraph(item.text, Math.max(48, leftColW || innerW)));
-          else leftLines.push(item.text);
-        });
-        rightItems.forEach(item => {
-          rightLines.push(item.text);
-        });
-
-        const textLineCount = Math.max(leftLines.length, rightLines.length, 1);
+        const textLineCount = Math.max(slots.length, 1);
         const bannerH = Math.max(
           Math.round(width * 0.12),
           padding * 2 + textLineCount * lineHeight
@@ -306,34 +272,24 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
         ctx.fillStyle = '#000000';
         ctx.fillRect(0, photoH, width, bannerH);
 
-        ctx.font = labelFont;
+        ctx.font = drawFont;
         ctx.fillStyle = '#ffffff';
         ctx.textBaseline = 'top';
 
-        for (let row = 0; row < textLineCount; row += 1) {
-          const leftText = leftLines[row] || '';
-          const rightText = rightLines[row] || '';
+        slots.forEach((slot, row) => {
           const y = photoH + padding + row * lineHeight;
-          ctx.font = labelFont;
-          const leftW = leftText ? measure(leftText) : 0;
-          const rightW = rightText ? measure(rightText) : 0;
-          const used = leftW + (leftText && rightText ? colGap : 0) + rightW;
-          const drawSize = used > innerW && used > 0
-            ? Math.max(12, Math.floor(fontSize * (innerW - (leftText && rightText ? colGap : 0)) / (leftW + rightW)))
-            : fontSize;
-          ctx.font = `600 ${drawSize}px -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif`;
-          if (leftText) {
+          if (slot.left) {
             ctx.textAlign = 'left';
-            ctx.fillText(leftText, padding, y);
+            ctx.fillText(slot.left, padding, y);
           }
-          if (rightText) {
+          if (slot.right) {
             ctx.textAlign = 'right';
-            ctx.fillText(rightText, width - padding, y);
+            ctx.fillText(slot.right, width - padding, y);
           }
-        }
+        });
 
         ctx.textAlign = 'left';
-        ctx.font = labelFont;
+        ctx.font = drawFont;
 
         const blob = await new Promise<Blob>((resolve, reject) => {
           canvas.toBlob((result) => {
