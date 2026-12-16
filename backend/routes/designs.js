@@ -1,4 +1,5 @@
 import express from 'express';
+import sharp from 'sharp';
 import { PrismaClient } from '@prisma/client';
 import { body, validationResult, query } from 'express-validator';
 import { authenticateToken, optionalAuth } from '../middleware/auth.js';
@@ -45,7 +46,26 @@ function isAllowedProxyImageUrl(url) {
   }
 }
 
-async function streamRemoteImage(url, res) {
+function requestedMaxEdge(req) {
+  const maxEdge = Math.round(Number(req.query.max) || 0);
+  if (maxEdge >= 320 && maxEdge <= 2048) return maxEdge;
+  return 0;
+}
+
+async function fitJpeg(buffer, maxEdge) {
+  if (!maxEdge) return buffer;
+  const image = sharp(buffer, { failOn: 'none' }).rotate();
+  const meta = await image.metadata();
+  const longest = Math.max(meta.width || 0, meta.height || 0);
+  if (longest && longest <= maxEdge && (meta.format || '') === 'jpeg') return buffer;
+  return sharp(buffer, { failOn: 'none' })
+    .rotate()
+    .resize({ width: maxEdge, height: maxEdge, fit: 'inside', withoutEnlargement: true })
+    .jpeg({ quality: 82, mozjpeg: true })
+    .toBuffer();
+}
+
+async function streamRemoteImage(url, res, maxEdge = 0) {
   const response = await fetch(url);
   if (!response.ok) {
     const error = new Error(`Upstream image failed (${response.status})`);
@@ -54,7 +74,11 @@ async function streamRemoteImage(url, res) {
   }
   const contentType = response.headers.get('content-type') || 'image/jpeg';
   const buffer = Buffer.from(await response.arrayBuffer());
-  sendJpeg(res, buffer, contentType);
+  if (!maxEdge) {
+    sendJpeg(res, buffer, contentType);
+    return;
+  }
+  sendJpeg(res, await fitJpeg(buffer, maxEdge), 'image/jpeg');
 }
 
 /** When the client sends calculatedPrice (e.g. user rounded 103.95 → 104), keep it instead of recomputing from %. */
@@ -209,7 +233,7 @@ router.get('/media-proxy', optionalAuth, async (req, res, next) => {
     if (!isAllowedProxyImageUrl(url)) {
       return res.status(400).json({ error: 'Invalid image URL' });
     }
-    await streamRemoteImage(url, res);
+    await streamRemoteImage(url, res, requestedMaxEdge(req));
   } catch (error) {
     next(error);
   }
@@ -242,7 +266,7 @@ router.get('/:id/media/:kind', async (req, res, next) => {
     if (isPublicImageUrl(preferred)) {
       res.set('Cache-Control', 'public, max-age=86400');
       if (forceProxy) {
-        await streamRemoteImage(preferred, res);
+        await streamRemoteImage(preferred, res, requestedMaxEdge(req));
         return;
       }
       return res.redirect(302, preferred);
@@ -251,7 +275,7 @@ router.get('/:id/media/:kind', async (req, res, next) => {
     const result = await jpegForDesign(design, kind);
     if (result.redirect) {
       if (forceProxy) {
-        await streamRemoteImage(result.redirect, res);
+        await streamRemoteImage(result.redirect, res, requestedMaxEdge(req));
         return;
       }
       return res.redirect(302, result.redirect);
@@ -263,7 +287,8 @@ router.get('/:id/media/:kind', async (req, res, next) => {
         data: { imageThumb }
       }).catch(() => {});
     }
-    sendJpeg(res, result.buffer);
+    const maxEdge = requestedMaxEdge(req);
+    sendJpeg(res, maxEdge ? await fitJpeg(result.buffer, maxEdge) : result.buffer);
   } catch (error) {
     next(error);
   }

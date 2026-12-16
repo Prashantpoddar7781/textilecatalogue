@@ -133,7 +133,8 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
     if (current?.image?.src.startsWith('blob:') && !isRetainedShareUrl(current.image.src)) {
       URL.revokeObjectURL(current.image.src);
     }
-    const pending = loadImageForCanvas(source, design.id);
+    const usingThumb = Boolean(design.imageThumb) && source === design.imageThumb;
+    const pending = loadImageForCanvas(source, design.id, usingThumb ? { thumbOnly: true } : undefined);
     previewSourceRef.current = { key, pending };
     try {
       const image = await pending;
@@ -152,14 +153,18 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
   const generateBrandedImage = async (
     design: TextileDesign,
     imageDataUrl?: string,
-    exportOpts?: { maxEdge?: number; jpegQuality?: number; sourceImage?: HTMLImageElement }
+    exportOpts?: { maxEdge?: number; jpegQuality?: number; sourceImage?: HTMLImageElement; proxyMaxEdge?: number }
   ): Promise<Blob> => {
     const source = imageDataUrl || designFullSrc(design);
     const cached = previewSourceRef.current;
     const cacheKey = `${design.id}|${source}`;
     const img = exportOpts?.sourceImage
-      || (cached?.key === cacheKey ? cached.image : undefined)
-      || await loadImageForCanvas(source, design.id);
+      || (cached?.key === cacheKey && !exportOpts?.proxyMaxEdge ? cached.image : undefined)
+      || await loadImageForCanvas(
+        source,
+        design.id,
+        exportOpts?.proxyMaxEdge ? { maxEdge: exportOpts.proxyMaxEdge } : undefined
+      );
     const objectUrlToRevoke = img.src.startsWith('blob:') && !isRetainedShareUrl(img.src) && img !== cached?.image && img !== exportOpts?.sourceImage
       ? img.src
       : null;
@@ -312,16 +317,28 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
       const files: File[] = [];
       const blobs: Blob[] = [];
       const jobs = shareJobs;
-
-      for (let i = 0; i < jobs.length; i++) {
-        try {
-          const { design, imageUrl } = jobs[i];
-          const blob = await generateBrandedImage(design, imageUrl);
-          blobs.push(blob);
-          files.push(new File([blob], `design-${i + 1}.jpg`, { type: 'image/jpeg' }));
-        } catch (error) {
-          console.error(`Failed to generate image ${i + 1}:`, error);
+      const native = isNativeAndroid();
+      const exportOpts = native ? { maxEdge: 1600, jpegQuality: 0.82, proxyMaxEdge: 1600 } : undefined;
+      const prepared: Array<{ blob: Blob; file: File } | null> = new Array(jobs.length);
+      let cursor = 0;
+      const workers = Math.min(native ? 2 : 1, Math.max(jobs.length, 1));
+      await Promise.all(Array.from({ length: workers }, async () => {
+        while (cursor < jobs.length) {
+          const i = cursor;
+          cursor += 1;
+          try {
+            const { design, imageUrl } = jobs[i];
+            const blob = await generateBrandedImage(design, imageUrl, exportOpts);
+            prepared[i] = { blob, file: new File([blob], `design-${i + 1}.jpg`, { type: 'image/jpeg' }) };
+          } catch (error) {
+            console.error(`Failed to generate image ${i + 1}:`, error);
+          }
         }
+      }));
+      for (const item of prepared) {
+        if (!item) continue;
+        blobs.push(item.blob);
+        files.push(item.file);
       }
 
       if (blobs.length === 0) {

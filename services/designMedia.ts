@@ -30,30 +30,46 @@ export function isRetainedShareUrl(url: string) {
   return retainedShareUrls.has(url);
 }
 
+export interface ShareImageLoadOptions {
+  /** Ask the API to fit the photo to this longest edge before it reaches the phone. */
+  maxEdge?: number;
+  /** Do not fall through to the full-size photo when the given image fails. */
+  thumbOnly?: boolean;
+}
+
+function shareImageKey(src: string, designId: string | undefined, opts?: ShareImageLoadOptions) {
+  return `${designId || ''}|${src}|${opts?.maxEdge || 0}|${opts?.thumbOnly ? 't' : 'f'}`;
+}
+
+function withMaxEdge(url: string, maxEdge?: number) {
+  if (!maxEdge) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}max=${maxEdge}`;
+}
+
 /**
  * Load an image into a canvas-safe HTMLImageElement.
  * Uses a same-origin blob URL so Android WebView WhatsApp share is not blocked by R2 CORS/cache.
  */
-export async function loadImageForCanvas(src: string, designId?: string): Promise<HTMLImageElement> {
-  const objectUrl = await fetchShareImageObjectUrl(src, designId);
+export async function loadImageForCanvas(src: string, designId?: string, opts?: ShareImageLoadOptions): Promise<HTMLImageElement> {
+  const objectUrl = await fetchShareImageObjectUrl(src, designId, opts);
   try {
     return await decodeImageElement(objectUrl);
   } catch (error) {
     if (objectUrl.startsWith('blob:')) {
       retainedShareUrls.delete(objectUrl);
       URL.revokeObjectURL(objectUrl);
-      shareObjectUrls.delete(`${designId || ''}|${src}`);
+      shareObjectUrls.delete(shareImageKey(src, designId, opts));
     }
     throw error;
   }
 }
 
-async function fetchShareImageObjectUrl(src: string, designId?: string): Promise<string> {
+async function fetchShareImageObjectUrl(src: string, designId?: string, opts?: ShareImageLoadOptions): Promise<string> {
   if (src.startsWith('data:') || src.startsWith('blob:')) return src;
-  const key = `${designId || ''}|${src}`;
+  const key = shareImageKey(src, designId, opts);
   const cached = shareObjectUrls.get(key);
   if (cached) return cached;
-  const pending = fetchShareImageUncached(src, designId).then((url) => {
+  const pending = fetchShareImageUncached(src, designId, opts).then((url) => {
     if (url.startsWith('blob:')) retainedShareUrls.add(url);
     return url;
   });
@@ -66,21 +82,26 @@ async function fetchShareImageObjectUrl(src: string, designId?: string): Promise
   }
 }
 
-async function fetchShareImageUncached(src: string, designId?: string): Promise<string> {
+async function fetchShareImageUncached(src: string, designId?: string, opts?: ShareImageLoadOptions): Promise<string> {
   if (src.startsWith('data:') || src.startsWith('blob:')) return src;
   if (!src && !designId) throw new Error('Missing image source');
 
   const token = typeof localStorage !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
+  const maxEdge = opts?.maxEdge;
 
   const candidates: string[] = [];
   if (/^https?:\/\//i.test(src)) {
-    candidates.push(`${API_BASE_URL}/designs/media-proxy?url=${encodeURIComponent(src)}`);
+    const alreadyProxied = /\/designs\/(?:media-proxy|[^/]+\/media\/(?:full|thumb))/i.test(src);
+    const proxied = alreadyProxied
+      ? src
+      : `${API_BASE_URL}/designs/media-proxy?url=${encodeURIComponent(src)}`;
+    candidates.push(withMaxEdge(proxied, maxEdge));
   }
-  if (designId) {
-    candidates.push(`${API_BASE_URL}/designs/${designId}/media/full?proxy=1`);
+  if (designId && !opts?.thumbOnly) {
+    candidates.push(withMaxEdge(`${API_BASE_URL}/designs/${designId}/media/full?proxy=1`, maxEdge));
   }
-  candidates.push(src);
+  if (!maxEdge) candidates.push(src);
 
   let lastError: Error | null = null;
   for (const url of candidates) {
@@ -88,7 +109,7 @@ async function fetchShareImageUncached(src: string, designId?: string): Promise<
       const response = await fetch(url, {
         headers,
         mode: 'cors',
-        cache: 'no-store',
+        cache: 'default',
         credentials: 'omit'
       });
       if (!response.ok) {
@@ -122,12 +143,19 @@ function decodeImageElement(src: string): Promise<HTMLImageElement> {
 }
 
 /** JPEG data URL, letterboxed to a 3:4 card, ready to embed in the order-form PDF. */
-export async function imageSrcToJpegDataUrl(src?: string | null, designId?: string | null): Promise<string | null> {
+export async function imageSrcToJpegDataUrl(
+  src?: string | null,
+  designId?: string | null,
+  opts?: ShareImageLoadOptions
+): Promise<string | null> {
   const raw = String(src || '');
   if (!raw && !designId) return null;
   let objectUrl = '';
   try {
-    objectUrl = await fetchShareImageObjectUrl(raw, designId || undefined);
+    objectUrl = await fetchShareImageObjectUrl(raw, designId || undefined, {
+      maxEdge: opts?.maxEdge,
+      thumbOnly: opts?.thumbOnly ?? Boolean(raw)
+    });
     const img = await decodeImageElement(objectUrl);
     const boxW = 360;
     const boxH = 480;

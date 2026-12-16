@@ -42,11 +42,19 @@ const formatDateOnly = (value?: string | null) => {
   return date.toLocaleDateString('en-IN');
 };
 
-const safeFilePart = (value: string) =>
-  value.replace(/[^a-z0-9-_]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'order';
+const fileCustomer = (value: string) =>
+  value.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Customer';
+
+const fileDate = (value?: string | null) => {
+  const parsed = value ? new Date(value) : new Date();
+  const date = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+  const dd = String(date.getDate()).padStart(2, '0');
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  return `${dd}-${mm}-${date.getFullYear()}`;
+};
 
 const getPdfFileName = (input: OrderSummaryPdfInput) =>
-  `threadx-order-${safeFilePart(input.orderNumber || new Date().toISOString().slice(0, 10))}.pdf`;
+  `${fileCustomer(input.customerName).slice(0, 60)} ${fileDate(input.orderDate || input.createdAt)}.pdf`;
 
 function tryAddImage(doc: jsPDF, dataUrl: string | null | undefined, x: number, y: number, w: number, h: number) {
   if (!dataUrl?.startsWith('data:image')) return false;
@@ -62,7 +70,7 @@ function tryAddImage(doc: jsPDF, dataUrl: string | null | undefined, x: number, 
 async function withEmbeddedDesigns(input: OrderSummaryPdfInput): Promise<OrderSummaryPdfInput> {
   const { imageSrcToJpegDataUrl } = await import('./designMedia');
   const orderLines = await Promise.all(input.orderLines.map(async (line) => {
-    const image = await imageSrcToJpegDataUrl(line.image, line.designId);
+    const image = await imageSrcToJpegDataUrl(line.image, line.image ? undefined : line.designId, { maxEdge: 640 });
     return { ...line, image };
   }));
   return { ...input, orderLines };
@@ -95,10 +103,20 @@ export function buildOrderSummaryPdf(input: OrderSummaryPdfInput): jsPDF {
   doc.setLineWidth(0.7);
   doc.rect(margin, y, contentWidth, boxH);
 
+  const brand = (input.firmName || '').trim();
+  if (brand) {
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(79, 70, 229);
+    let brandSize = 18;
+    doc.setFontSize(brandSize);
+    const maxBrandW = contentWidth * 0.55;
+    while (brandSize > 11 && doc.getTextWidth(brand) > maxBrandW) {
+      brandSize -= 1;
+      doc.setFontSize(brandSize);
+    }
+    doc.text(brand, margin + 5, y + 11);
+  }
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(20);
-  doc.setTextColor(79, 70, 229);
-  doc.text('ThreadX', margin + 5, y + 11);
   doc.setFontSize(13);
   doc.setTextColor(71, 85, 105);
   doc.text('ORDER FORM', pageWidth - margin - 5, y + 11, { align: 'right' });
@@ -353,7 +371,7 @@ export function orderToPdfInput(order: Order, firmName?: string | null): OrderSu
     designName: line.designName,
     fabric: line.fabric,
     catalogueName: null,
-    image: usableImage(line.image),
+    image: usableImage(line.imageThumb) || usableImage(line.image),
     quantity: Number(line.quantity) || 0,
     basePrice: line.basePrice || line.retailPrice || 0,
     remarks: line.remarks
@@ -366,7 +384,7 @@ export function orderToPdfInput(order: Order, firmName?: string | null): OrderSu
       designName: order.design?.name || 'Design',
       fabric: order.design?.fabric,
       catalogueName: null,
-      image: usableImage(order.design?.image),
+      image: usableImage(order.design?.imageThumb) || usableImage(order.design?.image),
       quantity: order.quantity,
       basePrice: order.design?.basePrice || order.design?.retailPrice || 0,
       remarks: order.remarks

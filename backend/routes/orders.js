@@ -188,6 +188,20 @@ async function decrementCompletedLineStock(tx, line) {
   });
 }
 
+async function incrementCompletedLineStock(tx, line) {
+  if (!line?.designId) return;
+  const quantity = parseInt(line.quantity, 10);
+  if (!Number.isFinite(quantity) || quantity === 0) return;
+  const design = await tx.design.findUnique({
+    where: { id: line.designId }
+  });
+  if (!design) return;
+  await tx.design.update({
+    where: { id: line.designId },
+    data: { stockQuantity: (design.stockQuantity ?? 0) + quantity }
+  });
+}
+
 const getOrderMeta = (body) => ({
   priceCategory: optionalString(body.priceCategory),
   orderNumber: optionalString(body.orderNumber),
@@ -1076,6 +1090,44 @@ router.put('/:id', authenticateToken, requireActiveSubscription, async (req, res
     if (error.status) {
       return res.status(error.status).json({ error: error.message });
     }
+    next(error);
+  }
+});
+
+// Auth: delete an order form. Completed forms put the design quantities back in stock.
+router.delete('/:id', authenticateToken, requireActiveSubscription, async (req, res, next) => {
+  try {
+    const userId = req.user.userId;
+    const existing = await prisma.order.findFirst({
+      where: { id: req.params.id, userId }
+    });
+    if (!existing) {
+      return res.status(404).json({ error: 'Order not found' });
+    }
+    if (existing.manualType === 'erp_sales') {
+      return res.status(400).json({ error: 'Sale bills are removed from Sales' });
+    }
+
+    const stockRestored = existing.status === 'completed';
+    await prisma.$transaction(async (tx) => {
+      if (stockRestored) {
+        const lines = Array.isArray(existing.orderLines) ? existing.orderLines : [];
+        if (lines.length > 0) {
+          for (const line of lines) {
+            await incrementCompletedLineStock(tx, line);
+          }
+        } else if (existing.designId) {
+          await incrementCompletedLineStock(tx, {
+            designId: existing.designId,
+            quantity: existing.quantity
+          });
+        }
+      }
+      await tx.order.delete({ where: { id: existing.id } });
+    });
+
+    res.json({ ok: true, stockRestored });
+  } catch (error) {
     next(error);
   }
 });

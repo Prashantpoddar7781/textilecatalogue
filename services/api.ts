@@ -681,6 +681,11 @@ export const ordersApi = {
       body: JSON.stringify({ completed }),
     });
   },
+  remove: async (id: string) => {
+    return request<{ ok: boolean; stockRestored: boolean }>(`/orders/${id}`, {
+      method: 'DELETE'
+    });
+  },
   update: async (id: string, body: {
     buyerName?: string;
     customerId?: string;

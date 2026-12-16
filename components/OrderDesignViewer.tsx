@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, MessageCircle, X } from 'lucide-react';
 import { AdditionalPrice, TextileDesign } from '../types';
 import { API_BASE_URL } from '../services/api';
+import { loadImageForCanvas } from '../services/designMedia';
 import { ShareDialog } from './ShareDialog';
 
 export interface OrderDesignSlide {
@@ -67,6 +68,7 @@ export const OrderDesignViewer: React.FC<Props> = ({ slides, index, onIndexChang
   const startY = useRef<number | null>(null);
   const [shareDesigns, setShareDesigns] = useState<TextileDesign[] | null>(null);
   const [fullReady, setFullReady] = useState(false);
+  const [showFull, setShowFull] = useState(false);
 
   const go = (delta: number) => {
     const next = Math.min(slides.length - 1, Math.max(0, index + delta));
@@ -75,24 +77,31 @@ export const OrderDesignViewer: React.FC<Props> = ({ slides, index, onIndexChang
 
   useEffect(() => {
     setFullReady(false);
+    setShowFull(false);
   }, [slide?.key]);
 
   useEffect(() => {
-    [index - 1, index, index + 1].forEach(position => {
-      const item = slides[position];
-      if (!item) return;
-      const thumb = viewSrc(item);
-      if (thumb) {
-        const img = new Image();
-        img.decoding = 'async';
-        img.src = thumb;
-      }
-      if ((position === index || position === index + 1) && item.imageFull && item.imageFull !== thumb) {
-        const full = new Image();
-        full.decoding = 'async';
-        full.src = item.imageFull;
-      }
+    const item = slides[index];
+    if (!item) return;
+    let cancelled = false;
+    const thumb = viewSrc(item);
+    const warm = thumb
+      ? loadImageForCanvas(thumb, item.designId, { thumbOnly: true }).catch(() => undefined)
+      : Promise.resolve(undefined);
+    void warm.then(() => {
+      if (!cancelled) setShowFull(true);
     });
+    [index - 1, index + 1].forEach(position => {
+      const nearby = slides[position];
+      const nearbyThumb = nearby ? viewSrc(nearby) : '';
+      if (!nearbyThumb) return;
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = nearbyThumb;
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [index, slides]);
 
   useEffect(() => {
@@ -166,7 +175,7 @@ export const OrderDesignViewer: React.FC<Props> = ({ slides, index, onIndexChang
         {src ? (
           <div className="relative max-h-full max-w-full">
             <img src={src} alt={slide.name} className="max-h-full max-w-full object-contain select-none" draggable={false} decoding="async" />
-            {slide.imageFull && slide.imageFull !== src && (
+            {showFull && !shareDesigns && slide.imageFull && slide.imageFull !== src && (
               <img
                 src={slide.imageFull}
                 alt=""

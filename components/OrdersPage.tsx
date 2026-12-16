@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, CheckCircle, Clock, Download, Edit3, FileText, MessageCircle, Plus, Package, RefreshCw, ScanLine, Search, ThumbsUp, X } from 'lucide-react';
+import { ArrowLeft, CheckCircle, Clock, Download, Edit3, FileText, MessageCircle, Plus, Package, RefreshCw, ScanLine, Search, ThumbsUp, Trash2, X } from 'lucide-react';
 import { ordersApi, API_BASE_URL } from '../services/api';
 import { findOrdersByDesignQuery } from '../services/orderDesignSearch';
 import { downloadOrderSummaryPdfBlob, orderToPdfInput, shareOrderSummaryPdf } from '../services/orderSummaryPdf';
@@ -98,6 +98,7 @@ export const OrdersPage: React.FC<Props> = ({ onBack, firmName }) => {
   const [viewingId, setViewingId] = useState<string | null>(null);
   const [designViewerIndex, setDesignViewerIndex] = useState<number | null>(null);
   const [invoiceOrder, setInvoiceOrder] = useState<Order | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const loadingOrdersRef = useRef(false);
   const suppressRefreshUntil = useRef(0);
 
@@ -274,6 +275,29 @@ export const OrdersPage: React.FC<Props> = ({ onBack, firmName }) => {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return '';
     return date.toLocaleDateString();
+  };
+
+  const deleteOrder = async (order: Order) => {
+    if (order.manualType === 'erp_sales' || deletingId) return;
+    const name = order.buyerName || 'this customer';
+    const when = formatDate(order.orderDate || order.createdAt);
+    const stockNote = order.status === 'completed'
+      ? ' The stock of the designs on this form will be added back.'
+      : '';
+    if (!window.confirm(`Delete ${name}${when ? ` (${when})` : ''}?${stockNote}`)) return;
+    setDeletingId(order.id);
+    try {
+      await ordersApi.remove(order.id);
+      setOrders(prev => prev.filter(item => item.id !== order.id));
+      if (viewingId === order.id) setViewingId(null);
+      if (editingOrder?.id === order.id) setEditingOrder(null);
+      if (invoiceOrder?.id === order.id) setInvoiceOrder(null);
+    } catch (error) {
+      console.error('Failed to delete order:', error);
+      alert('Could not delete this order form.');
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   const tabItems = [
@@ -714,6 +738,17 @@ export const OrdersPage: React.FC<Props> = ({ onBack, firmName }) => {
                       >
                         <CheckCircle className="w-4 h-4" />
                         Complete all items
+                      </button>
+                    )}
+                    {order.manualType !== 'erp_sales' && (
+                      <button
+                        type="button"
+                        onClick={() => void deleteOrder(order)}
+                        disabled={deletingId === order.id}
+                        className="w-full rounded-lg border border-red-200 bg-white py-2 text-xs font-bold text-red-700 hover:bg-red-50 disabled:opacity-50 flex items-center justify-center gap-2"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        {deletingId === order.id ? 'Deleting…' : 'Delete'}
                       </button>
                     )}
                     {order.status === 'pending' && !hasGroupedLines && (
