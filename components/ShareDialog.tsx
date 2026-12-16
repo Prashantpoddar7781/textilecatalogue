@@ -318,9 +318,10 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
       const blobs: Blob[] = [];
       const jobs = shareJobs;
       const native = isNativeAndroid();
-      const exportOpts = native ? { maxEdge: 1600, jpegQuality: 0.82, proxyMaxEdge: 1600 } : undefined;
       const prepared: Array<{ blob: Blob; file: File } | null> = new Array(jobs.length);
       let cursor = 0;
+      // Phone prepares two full-size photos at a time. Size and JPEG quality stay
+      // the same as the web app: the stored photo, up to 4096px, at quality 0.97.
       const workers = Math.min(native ? 2 : 1, Math.max(jobs.length, 1));
       await Promise.all(Array.from({ length: workers }, async () => {
         while (cursor < jobs.length) {
@@ -328,7 +329,7 @@ export const ShareDialog: React.FC<Props> = ({ selectedDesigns, userFirmName, on
           cursor += 1;
           try {
             const { design, imageUrl } = jobs[i];
-            const blob = await generateBrandedImage(design, imageUrl, exportOpts);
+            const blob = await generateBrandedImage(design, imageUrl);
             prepared[i] = { blob, file: new File([blob], `design-${i + 1}.jpg`, { type: 'image/jpeg' }) };
           } catch (error) {
             console.error(`Failed to generate image ${i + 1}:`, error);
