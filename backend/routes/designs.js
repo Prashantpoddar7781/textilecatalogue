@@ -13,6 +13,11 @@ import {
   isPublicImageUrl
 } from '../utils/designImages.js';
 import { r2PublicBaseUrl, isR2Configured } from '../services/r2Storage.js';
+import {
+  bestSignatureScore,
+  queryFingerprintsFromBuffer,
+  scheduleDesignFingerprint
+} from '../utils/designFingerprint.js';
 
 const router = express.Router();
 const prisma = new PrismaClient();
@@ -335,6 +340,83 @@ router.get('/:id', optionalAuth, requireActiveSubscriptionIfAuthenticated, async
   }
 });
 
+function bufferFromPhoto(value) {
+  const match = String(value || '').match(/^data:image\/[a-zA-Z0-9.+-]+;base64,(.+)$/s);
+  if (!match) return null;
+  const buffer = Buffer.from(match[1], 'base64');
+  if (!buffer.length || buffer.length > 2_000_000) return null;
+  return buffer;
+}
+
+// Find this user's designs that look like a photo. Runs only when they ask.
+router.post('/search-by-photo', authenticateToken, requireActiveSubscriptionIfAuthenticated, async (req, res, next) => {
+  try {
+    const userId = req.user.userId;
+    const buffer = bufferFromPhoto(req.body?.image);
+    if (!buffer) {
+      return res.status(400).json({ error: 'Choose a photo of the design' });
+    }
+
+    const queries = await queryFingerprintsFromBuffer(buffer);
+    const signatures = await prisma.designFingerprint.findMany({
+      where: { userId },
+      select: { designId: true, vector: true }
+    });
+    const ranked = signatures
+      .map((row) => ({ designId: row.designId, score: bestSignatureScore(row.vector, queries) }))
+      .filter((row) => row.score >= 0.8)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 6);
+
+    const pending = await prisma.design.count({
+      where: { userId, fingerprint: { is: null } }
+    });
+
+    if (!ranked.length) {
+      return res.json({ matches: [], pending });
+    }
+
+    const designs = await prisma.design.findMany({
+      where: { userId, id: { in: ranked.map((row) => row.designId) } },
+      select: {
+        id: true,
+        name: true,
+        designCode: true,
+        fabric: true,
+        description: true,
+        color: true,
+        imageThumb: true,
+        basePrice: true,
+        retailPrice: true,
+        wholesalePrice: true,
+        catalogue: { select: { id: true, name: true } }
+      }
+    });
+    const byId = new Map(designs.map((design) => [design.id, design]));
+    const matches = ranked.flatMap((row) => {
+      const design = byId.get(row.designId);
+      if (!design) return [];
+      return [{
+        id: design.id,
+        name: design.name || 'Design',
+        designCode: design.designCode || '',
+        fabric: design.fabric || '',
+        description: design.description || '',
+        color: design.color || '',
+        imageThumb: isPublicImageUrl(design.imageThumb) ? design.imageThumb : '',
+        catalogueId: design.catalogue?.id || '',
+        catalogueName: design.catalogue?.name || '',
+        basePrice: design.basePrice ?? design.retailPrice ?? 0,
+        score: Math.round(row.score * 100) / 100
+      }];
+    });
+
+    res.json({ matches, pending });
+  } catch (error) {
+    next(error);
+  }
+});
+
 // Create design (requires auth)
 router.post('/', authenticateToken, requireDesignCreationAllowance, [
   body('image').notEmpty(),
@@ -452,6 +534,7 @@ router.post('/', authenticateToken, requireDesignCreationAllowance, [
         }
       });
 
+      scheduleDesignFingerprint(design.id);
       res.status(201).json(presentDesign(design, { variant: 'full' }));
     } catch (error) {
       await prisma.design.delete({ where: { id: created.id } }).catch(() => {});
@@ -590,6 +673,7 @@ router.put('/:id', authenticateToken, requireActiveSubscription, [
       }
     });
 
+    if (req.body.image !== undefined) scheduleDesignFingerprint(design.id);
     res.json(presentDesign(design, { variant: 'full' }));
   } catch (error) {
     next(error);
