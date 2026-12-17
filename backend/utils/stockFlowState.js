@@ -1,5 +1,5 @@
 import {
-  FLOW_SECTIONS,
+  ALL_SECTIONS,
   cleanStitchRates,
   costSummary,
   designCostRows,
@@ -148,9 +148,96 @@ export async function loadFlowState(prisma, userId) {
   s.bottomCost = (purchaseId, name) => s.bottom.get(`${purchaseId}:${designKey(name)}`)?.costPerPc || 0;
   s.hasBottom = (purchase) => list(purchase?.lines).some(line => line.section === 'bottom' && qty(line.pcs));
 
-  /** One finished design of step 7 and where it has reached in steps 8 to 10. */
+  /** Photo, packing and the final cost of one finished design. */
+  const finishUnit = (unit, base) => {
+    const sent = s.sendByUnit.get(unit.key);
+    const photo = sent ? s.photoBySendLine.get(`${sent.send.id}:${sent.line.id}`) : null;
+    const packed = photo ? s.packingByPhotoLine.get(`${photo.receipt.id}:${photo.line.id}`) : null;
+    const photoCost = qty(photo?.line.photoCost);
+    const photoPerPc = unit.pcs ? round2(photoCost / unit.pcs) : 0;
+    const packings = list(packed?.line.packings).map(row => ({ type: row.type, cost: qty(row.cost) }));
+    const packingPerPc = round2(packings.reduce((total, row) => total + row.cost, 0));
+    const rows = [...base.rows];
+    if (photoPerPc > 0) rows.push({ label: 'Photo', perPc: photoPerPc });
+    for (const row of packings) if (row.cost > 0) rows.push({ label: `Packing (${row.type})`, perPc: round2(row.cost) });
+    const totalCost = round2(base.total + photoPerPc + packingPerPc);
+    return {
+      ...unit,
+      baseRows: base.rows,
+      baseCost: base.total,
+      status: packed ? 'packed' : photo ? 'photo-received' : sent ? 'sent' : 'ready',
+      photoSendId: sent?.send.id || null,
+      photoSendLineId: sent?.line.id || null,
+      sendNo: sent?.send.sendNo || 0,
+      sentDate: ymd(sent?.send.sendDate),
+      photographerName: sent?.send.photographerName || '',
+      photoReceiptId: photo?.receipt.id || null,
+      photoReceiptLineId: photo?.line.id || null,
+      photoReceiptNo: photo?.receipt.photoReceiptNo || 0,
+      photoDate: ymd(photo?.receipt.receiptDate),
+      photoCost,
+      photoPerPc,
+      shootPhotos: photoList(photo?.line.photos),
+      packingId: packed?.packing.id || null,
+      packingLineId: packed?.line.id || null,
+      packingNo: packed?.packing.packingNo || 0,
+      packingDate: ymd(packed?.packing.packingDate),
+      packings,
+      packingPerPc,
+      rows,
+      totalCost,
+      stockValue: round2(totalCost * unit.pcs),
+      daysAtStage: daysSince(packed?.packing.packingDate || photo?.receipt.receiptDate || sent?.send.sendDate || unit.readyDate)
+    };
+  };
+
+  /**
+   * One finished design and where it has reached in photo and packing. A suit is
+   * a stitching receipt line; a saree has no stitching, so it is the job work receipt line.
+   */
   s.readyUnits = () => {
     const units = [];
+    for (const receipt of jobReceipts) {
+      const job = s.job.get(receipt.jobWorkId);
+      const purchase = s.jobPurchase(job);
+      const flowKind = purchase?.flowKind || 'suit';
+      if (flowKind === 'suit') continue;
+      for (const line of list(receipt.lines)) {
+        const program = s.program(job, line.programId);
+        const base = designCostRows({ summary: s.jobSummary(job), programRate: Number(program?.rate) || 0 });
+        const receiptPhotos = photoList(receipt.photos);
+        units.push(finishUnit({
+          key: unitKey(receipt.id, line.id),
+          flowKind,
+          entryStep: 'job-receipt',
+          stitchReceiptId: receipt.id,
+          stitchReceiptLineId: line.id,
+          stitchReceiptNo: receipt.jobReceiptNo,
+          readyDate: ymd(receipt.receiptDate),
+          stitchingId: null,
+          stitchNo: 0,
+          stitcherName: program?.khataName || line.khataName || '',
+          jobWorkId: job?.id || null,
+          jobNo: job?.jobNo || 0,
+          khataName: program?.khataName || line.khataName || '',
+          purchaseId: purchase?.id || null,
+          challanNo: purchase?.challanNo || '',
+          supplierName: purchase?.supplierName || '',
+          quality: purchase?.quality || '',
+          designName: program?.name || line.designName || '',
+          pcs: qty(line.pcs),
+          finalPhotos: receiptPhotos,
+          designPhotos: [
+            ...list(program?.photos).map(photo => ({ ...photo, from: 'Program' })),
+            ...receiptPhotos.map(photo => ({ ...photo, from: 'Job work receipt' }))
+          ],
+          thumb: program?.photos?.[0]?.thumb || thumbOf(receipt.photos),
+          stitchCost: 0,
+          bottomPerPc: 0,
+          bottomPending: false
+        }, base));
+      }
+    }
     for (const receipt of stitchReceipts) {
       const stitching = s.stitching.get(receipt.stitchingId);
       for (const line of list(receipt.lines)) {
@@ -169,23 +256,11 @@ export async function loadFlowState(prisma, userId) {
           rates,
           extras: [{ label: BOTTOM_LABEL, perPc: bottomPerPc }]
         });
-        const pcs = qty(line.pcs);
-        const key = unitKey(receipt.id, line.id);
-        const sent = s.sendByUnit.get(key);
-        const photo = sent ? s.photoBySendLine.get(`${sent.send.id}:${sent.line.id}`) : null;
-        const packed = photo ? s.packingByPhotoLine.get(`${photo.receipt.id}:${photo.line.id}`) : null;
-        const photoCost = qty(photo?.line.photoCost);
-        const photoPerPc = pcs ? round2(photoCost / pcs) : 0;
-        const packings = list(packed?.line.packings).map(row => ({ type: row.type, cost: qty(row.cost) }));
-        const packingPerPc = round2(packings.reduce((total, row) => total + row.cost, 0));
-        const rows = [...base.rows];
-        if (photoPerPc > 0) rows.push({ label: 'Photo', perPc: photoPerPc });
-        for (const row of packings) if (row.cost > 0) rows.push({ label: `Packing (${row.type})`, perPc: round2(row.cost) });
-        const totalCost = round2(base.total + photoPerPc + packingPerPc);
         const finalPhotos = photoList(line.finalPhotos);
-        const status = packed ? 'packed' : photo ? 'photo-received' : sent ? 'sent' : 'ready';
-        units.push({
-          key,
+        units.push(finishUnit({
+          key: unitKey(receipt.id, line.id),
+          flowKind: 'suit',
+          entryStep: 'stitch-receipt',
           stitchReceiptId: receipt.id,
           stitchReceiptLineId: line.id,
           stitchReceiptNo: receipt.stitchReceiptNo,
@@ -201,7 +276,7 @@ export async function loadFlowState(prisma, userId) {
           supplierName: purchase?.supplierName || '',
           quality: purchase?.quality || '',
           designName,
-          pcs,
+          pcs: qty(line.pcs),
           finalPhotos,
           designPhotos: [
             ...finalPhotos.map(photo => ({ ...photo, from: 'Final design' })),
@@ -211,38 +286,13 @@ export async function loadFlowState(prisma, userId) {
           thumb: thumbOf(line.finalPhotos) || thumbOf(stitchLine?.photos) || program?.photos?.[0]?.thumb,
           stitchCost: stitchCost(rates),
           bottomPerPc,
-          bottomPending: !!purchase && !s.hasBottom(purchase) && !bottomPerPc,
-          baseRows: base.rows,
-          baseCost: base.total,
-          status,
-          photoSendId: sent?.send.id || null,
-          photoSendLineId: sent?.line.id || null,
-          sendNo: sent?.send.sendNo || 0,
-          sentDate: ymd(sent?.send.sendDate),
-          photographerName: sent?.send.photographerName || '',
-          photoReceiptId: photo?.receipt.id || null,
-          photoReceiptLineId: photo?.line.id || null,
-          photoReceiptNo: photo?.receipt.photoReceiptNo || 0,
-          photoDate: ymd(photo?.receipt.receiptDate),
-          photoCost,
-          photoPerPc,
-          shootPhotos: photoList(photo?.line.photos),
-          packingId: packed?.packing.id || null,
-          packingLineId: packed?.line.id || null,
-          packingNo: packed?.packing.packingNo || 0,
-          packingDate: ymd(packed?.packing.packingDate),
-          packings,
-          packingPerPc,
-          rows,
-          totalCost,
-          stockValue: round2(totalCost * pcs),
-          daysAtStage: daysSince(packed?.packing.packingDate || photo?.receipt.receiptDate || sent?.send.sendDate || receipt.receiptDate)
-        });
+          bottomPending: !!purchase && !s.hasBottom(purchase) && !bottomPerPc
+        }, base));
       }
     }
     return units;
   };
 
-  s.sectionLabel = (key) => FLOW_SECTIONS.find(section => section.key === key)?.label || key;
+  s.sectionLabel = (key) => ALL_SECTIONS.find(section => section.key === key)?.label || key;
   return s;
 }

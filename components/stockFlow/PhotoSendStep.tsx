@@ -7,6 +7,7 @@ import {
   READY_STATUS_LABEL,
   ReadyStatus,
   ReadyUnit,
+  currentFlowKind,
   flowDate,
   flowMoney,
   flowQty
@@ -44,6 +45,7 @@ export function openUnit(unit: ReadyUnit) {
   if (unit.packingId) window.location.href = `${base}/packing?edit=${unit.packingId}${design}`;
   else if (unit.photoReceiptId) window.location.href = `${base}/photo-receipt?edit=${unit.photoReceiptId}${design}`;
   else if (unit.photoSendId) window.location.href = `${base}/photo-send?edit=${unit.photoSendId}${design}`;
+  else if (unit.entryStep === 'job-receipt') window.location.href = `${base}/job-receipt?edit=${unit.stitchReceiptId}`;
   else window.location.href = `${base}/stitch-receipt?edit=${unit.stitchReceiptId}${design}`;
 }
 
@@ -147,7 +149,7 @@ const ReadyDesigns: React.FC<{ meta: StockFlowMeta | null; reloadMeta: () => voi
       {!rows && !error && <Loader2 className="mx-auto my-10 h-6 w-6 animate-spin text-teal-700" />}
       {rows && !shown.length && (
         <p className="py-10 text-center text-sm font-semibold text-slate-500">
-          {rows.length ? 'No design in this list.' : 'No finished design yet. Save a stitching receipt (step 7) first.'}
+          {rows.length ? 'No design in this list.' : (currentFlowKind() === 'suit' ? 'No finished design yet. Save a stitching receipt (step 7) first.' : 'No finished saree yet. Save a job work receipt first.')}
         </p>
       )}
       <div className="space-y-2">

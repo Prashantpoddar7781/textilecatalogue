@@ -2,12 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Loader2, Plus, Trash2 } from 'lucide-react';
 import { StockFlowMeta, stockFlowApi } from '../../services/api';
 import {
-  FLOW_SECTIONS,
   FlowPhoto,
   FlowPurchase,
   FlowPurchaseRow,
   FlowSection,
   RatePer,
+  currentFlowKind,
   defaultSuitPcs,
   flowDate,
   flowMoney,
@@ -16,7 +16,9 @@ import {
   lineMtrs,
   newFlowId,
   perPiece,
-  purchaseTotals
+  pieceWord,
+  purchaseTotals,
+  sectionsForKind
 } from '../../utils/stockFlowCost';
 import {
   Card,
@@ -153,7 +155,13 @@ const PurchaseList: React.FC<{ onOpen: (id: string) => void; onNew: () => void }
 };
 
 const PurchaseForm: React.FC<{ editId: string | null; meta: StockFlowMeta | null; onDone: () => void }> = ({ editId, meta, onDone }) => {
-  const [draft, setDraft] = useState<Draft>(blankDraft);
+  const [draft, setDraft] = useState<Draft>(() => {
+    const blank = blankDraft();
+    if (!editId && currentFlowKind() === 'saree-resale') {
+      blank.lines = [{ id: newFlowId(), section: 'saree', part: 'SAREE', pcs: '', cut: '', rate: '', per: 'M', receivedPcs: 0 }];
+    }
+    return blank;
+  });
   const [saved, setSaved] = useState<FlowPurchase | null>(null);
   const [loading, setLoading] = useState(Boolean(editId));
   const [saving, setSaving] = useState(false);
@@ -264,6 +272,9 @@ const PurchaseForm: React.FC<{ editId: string | null; meta: StockFlowMeta | null
   if (loading) return <Loader2 className="mx-auto my-16 h-7 w-7 animate-spin text-teal-700" />;
 
   const { totals } = computed;
+  const kind = saved?.flowKind || currentFlowKind();
+  const word = pieceWord(kind);
+  const linked = kind === 'saree-mill';
   const halfGst = Math.round((totals.gstAmount / 2) * 100) / 100;
   const halfRate = toNum(draft.gstPercent) / 2;
 
@@ -309,7 +320,9 @@ const PurchaseForm: React.FC<{ editId: string | null; meta: StockFlowMeta | null
         </div>
       </Card>
 
-      {FLOW_SECTIONS.map(section => {
+      {linked && <Notice error="This challan is written by a saree cutting. Change it on the cutting step." />}
+
+      {sectionsForKind(kind).map(section => {
         const lines = computed.lines.filter(line => line.section === section.key);
         return (
           <Card
@@ -430,7 +443,7 @@ const PurchaseForm: React.FC<{ editId: string | null; meta: StockFlowMeta | null
 
       <Card title="Per piece cost">
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Suit pcs">
+          <Field label={word === 'suit' ? 'Suit pcs' : 'Sarees'}>
             <NumInput
               value={draft.suitTyped ? draft.suitPcs : numText(computed.autoPcs)}
               onChange={value => setDraft(prev => ({ ...prev, suitPcs: value, suitTyped: true }))}
@@ -456,13 +469,15 @@ const PurchaseForm: React.FC<{ editId: string | null; meta: StockFlowMeta | null
         <textarea className={`${inputClass} min-h-[72px]`} value={draft.remark} onChange={event => set('remark', event.target.value)} />
       </Card>
 
-      <SaveBar
-        saving={saving}
-        deleting={deleting}
-        label={editId ? 'Update challan' : 'Save challan'}
-        onSave={save}
-        onDelete={editId ? remove : undefined}
-      />
+      {!linked && (
+        <SaveBar
+          saving={saving}
+          deleting={deleting}
+          label={editId ? 'Update challan' : 'Save challan'}
+          onSave={save}
+          onDelete={editId ? remove : undefined}
+        />
+      )}
     </>
   );
 };

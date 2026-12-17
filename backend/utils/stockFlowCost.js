@@ -11,6 +11,24 @@ export const FLOW_SECTIONS = [
 
 export const SECTION_KEYS = FLOW_SECTIONS.map(section => section.key);
 
+/** Saree resale: one saree cut. */
+export const SAREE_SECTIONS = [
+  { key: 'saree', label: 'Saree cut', parts: ['SAREE'] }
+];
+
+/** Saree mill: the lines a cutting entry writes on its own challan. */
+export const MILL_SECTIONS = [
+  { key: 'grey', label: 'Grey cut', parts: ['GREY'] },
+  { key: 'process', label: 'Printing / dyeing cut', parts: ['PRINTING / DYEING'] },
+  { key: 'cutting', label: 'Cutting cut', parts: ['CUTTING'] }
+];
+
+export const ALL_SECTIONS = [...FLOW_SECTIONS, ...SAREE_SECTIONS, ...MILL_SECTIONS];
+
+export const FLOW_KINDS = ['suit', 'saree-resale', 'saree-mill'];
+
+export const sectionsForKind = (kind) => (kind === 'saree-resale' ? SAREE_SECTIONS : kind === 'saree-mill' ? MILL_SECTIONS : FLOW_SECTIONS);
+
 export const round2 = (value) => Math.round((Number(value) || 0) * 100) / 100;
 const round4 = (value) => Math.round((Number(value) || 0) * 10000) / 10000;
 
@@ -89,7 +107,7 @@ export function receivedLineValue({ pcs, mtrs, costPerMtr, costPerPc }) {
 }
 
 export function sectionValues(lines) {
-  const totals = { top: 0, bottom: 0, dupatta: 0 };
+  const totals = Object.fromEntries(ALL_SECTIONS.map(section => [section.key, 0]));
   for (const line of lines || []) {
     if (totals[line.section] === undefined) continue;
     totals[line.section] = round2(totals[line.section] + (Number(line.value) || 0));
@@ -111,13 +129,13 @@ export function dyeingCharge({ rate, per, dyedPcs, dyedMtrs, lumpAmount, gstPerc
 export function costSummary({ receiptLines, suitPcs, perDupattaCharge = 0 }) {
   const values = sectionValues(receiptLines);
   const pcs = Number(suitPcs) || 0;
-  const sections = FLOW_SECTIONS.map(section => ({
+  const sections = ALL_SECTIONS.map(section => ({
     key: section.key,
-    label: section.label.replace(' cut', ' fabric'),
+    label: section.label.replace(' cut', section.key === 'process' || section.key === 'cutting' ? '' : ' fabric'),
     amount: values[section.key],
     perSuit: perPiece(values[section.key], pcs)
   })).filter(row => row.amount > 0);
-  const fabricTotal = round2(values.top + values.bottom + values.dupatta);
+  const fabricTotal = round2(Object.values(values).reduce((total, value) => total + value, 0));
   const fabricPerSuit = perPiece(fabricTotal, pcs);
   const dyeing = round2(perDupattaCharge);
   return {
@@ -176,6 +194,38 @@ export function designCostRows({ summary, programRate = 0, rates = null, extras 
     rows,
     total: round2((summary?.totalPerSuit || 0) + (Number(programRate) || 0) + stitchCost(rates) + extra)
   };
+}
+
+/** Cost of the metres sent to the mill: the grey bill spread on its metres. */
+export function millReceiptCost({ greyMtrs, greyCost, mtrsSent, mtrsReceived, ratePerMtr }) {
+  const sent = Number(mtrsSent) || 0;
+  const received = Number(mtrsReceived) || 0;
+  const carried = greyMtrs > 0 ? round2((Number(greyCost) || 0) * sent / greyMtrs) : 0;
+  const shortageMtrs = round2(sent - received);
+  const shortagePercent = sent > 0 ? round2(shortageMtrs / sent * 100) : 0;
+  const processCost = round2(received * (Number(ratePerMtr) || 0));
+  const totalCost = round2(carried + processCost);
+  return {
+    greyCost: carried,
+    shortageMtrs,
+    shortagePercent,
+    processCost,
+    totalCost,
+    costPerMtr: received > 0 ? round4(totalCost / received) : 0
+  };
+}
+
+/** Sarees from metres and cut: whole sarees only, rounded down. */
+export const sareesFromCut = (mtrs, cut) => (cut > 0 ? Math.floor((Number(mtrs) || 0) / cut + 1e-9) : 0);
+export const cutFromSarees = (mtrs, sarees) => (sarees > 0 ? round2((Number(mtrs) || 0) / sarees) : 0);
+
+export function cuttingCost({ millMtrsReceived, millGreyCost, millProcessCost, mtrsUsed, totalSarees, chargePerSaree }) {
+  const share = millMtrsReceived > 0 ? (Number(mtrsUsed) || 0) / millMtrsReceived : 0;
+  const greyCost = round2((Number(millGreyCost) || 0) * share);
+  const processCost = round2((Number(millProcessCost) || 0) * share);
+  const cuttingAmount = round2((Number(totalSarees) || 0) * (Number(chargePerSaree) || 0));
+  const totalCost = round2(greyCost + processCost + cuttingAmount);
+  return { greyCost, processCost, cuttingAmount, totalCost, costPerSaree: perPiece(totalCost, totalSarees) };
 }
 
 export const PACKING_TYPES = ['NAKED', 'FOAM', 'ZIPPER', 'PAPER'];

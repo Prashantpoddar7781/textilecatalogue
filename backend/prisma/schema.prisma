@@ -69,6 +69,9 @@ model User {
   stockFlowPhotoReceipts  StockFlowPhotoReceipt[]
   stockFlowPackings       StockFlowPacking[]
   stockFlowBottomCosts    StockFlowBottomCost[]
+  stockFlowGreyPurchases  StockFlowGreyPurchase[]
+  stockFlowMillReceipts   StockFlowMillReceipt[]
+  stockFlowCuttings       StockFlowCutting[]
 }
 
 /// Entire stock and cost workflow, step 1: fabric purchase challan. No ledger, GST or stock posting.
@@ -76,6 +79,8 @@ model StockFlowPurchase {
   id              String                @id @default(cuid())
   userId          String
   user            User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// suit | saree-resale | saree-mill (saree-mill rows are written by a cutting entry)
+  flowKind        String                @default("suit")
   challanNo       String
   purchaseDate    DateTime
   supplierName    String
@@ -103,6 +108,89 @@ model StockFlowPurchase {
 
   @@index([userId])
   @@index([challanNo])
+}
+
+/// Saree mill flow, step 1: grey bought from a weaver.
+model StockFlowGreyPurchase {
+  id           String                 @id @default(cuid())
+  userId       String
+  user         User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  greyNo       Int
+  purchaseDate DateTime
+  weaverName   String
+  quality      String?
+  takas        Float                  @default(0)
+  mtrs         Float                  @default(0)
+  totalCost    Float                  @default(0)
+  remark       String?
+  photos       Json?
+  millReceipts StockFlowMillReceipt[]
+  createdAt    DateTime               @default(now())
+  updatedAt    DateTime               @updatedAt
+
+  @@unique([userId, greyNo])
+  @@index([userId])
+}
+
+/// Saree mill flow, step 2: printing / dyeing at the mill on grey from step 1.
+model StockFlowMillReceipt {
+  id              String                @id @default(cuid())
+  userId          String
+  user            User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  millNo          Int
+  receiptDate     DateTime
+  greyPurchaseId  String
+  greyPurchase    StockFlowGreyPurchase @relation(fields: [greyPurchaseId], references: [id], onDelete: Restrict)
+  millName        String?
+  mtrsSent        Float                 @default(0)
+  mtrsReceived    Float                 @default(0)
+  shortageMtrs    Float                 @default(0)
+  shortagePercent Float                 @default(0)
+  greyCost        Float                 @default(0)
+  ratePerMtr      Float                 @default(0)
+  processCost     Float                 @default(0)
+  totalCost       Float                 @default(0)
+  costPerMtr      Float                 @default(0)
+  remark          String?
+  photos          Json?
+  cuttings        StockFlowCutting[]
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  @@unique([userId, millNo])
+  @@index([userId])
+  @@index([greyPurchaseId])
+}
+
+/// Saree mill flow, step 3: cutting the mill fabric into sarees. Writes one saree-mill purchase and its receipt for job work.
+model StockFlowCutting {
+  id            String               @id @default(cuid())
+  userId        String
+  user          User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cuttingNo     Int
+  cuttingDate   DateTime
+  millReceiptId String
+  millReceipt   StockFlowMillReceipt @relation(fields: [millReceiptId], references: [id], onDelete: Restrict)
+  cutterName    String?
+  mtrsUsed      Float                @default(0)
+  cutPerSaree   Float                @default(0)
+  totalSarees   Float                @default(0)
+  greyCost      Float                @default(0)
+  processCost   Float                @default(0)
+  chargePerSaree Float               @default(0)
+  cuttingAmount Float                @default(0)
+  totalCost     Float                @default(0)
+  costPerSaree  Float                @default(0)
+  remark        String?
+  photos        Json?
+  purchaseId    String?              @unique
+  receiptId     String?              @unique
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+
+  @@unique([userId, cuttingNo])
+  @@index([userId])
+  @@index([millReceiptId])
 }
 
 /// Step 2: fabric received against a step 1 challan.

@@ -26,8 +26,15 @@ import type {
   FlowPhotoSendRow,
   JobSource,
   PhotoSource,
-  ReadyUnit
+  ReadyUnit,
+  FlowGreyPurchase,
+  FlowGreyPurchaseRow,
+  FlowMillReceipt,
+  FlowMillReceiptRow,
+  FlowCutting,
+  FlowCuttingRow
 } from '../utils/stockFlowCost';
+import { currentFlowKind } from '../utils/stockFlowCost';
 
 const RAILWAY_API_URL = 'https://textilecatalogue-production.up.railway.app/api';
 const VERCEL_API_URL = 'https://textilecatalogue.vercel.app/api';
@@ -2636,9 +2643,18 @@ export interface StockFlowMeta {
   nextPhotoSendNo: number;
   nextPhotoReceiptNo: number;
   nextPackingNo: number;
+  weavers: string[];
+  mills: string[];
+  cutters: string[];
+  nextGreyNo: number;
+  nextMillNo: number;
+  nextCuttingNo: number;
 }
 
 const json = (body: unknown) => JSON.stringify(body);
+
+/** Lists of the stock flow show only the flow chosen on screen (suit, saree resale or saree mill). */
+const ofFlow = (path: string) => `${path}${path.includes('?') ? '&' : '?'}kind=${currentFlowKind()}`;
 
 export const stockFlowApi = {
   meta: () => request<StockFlowMeta>('/stock-flow/meta'),
@@ -2646,18 +2662,18 @@ export const stockFlowApi = {
     request<{ photo: FlowPhoto }>('/stock-flow/photos', { method: 'POST', body: json({ image }) }),
 
   purchases: (pendingOnly = false) =>
-    request<{ rows: FlowPurchaseRow[] }>(`/stock-flow/purchases${pendingOnly ? '?pending=1' : ''}`),
+    request<{ rows: FlowPurchaseRow[] }>(ofFlow(`/stock-flow/purchases${pendingOnly ? '?pending=1' : ''}`)),
   purchase: (id: string, receiptId?: string) =>
     request<{ purchase: FlowPurchase }>(`/stock-flow/purchases/${id}${receiptId ? `?receiptId=${encodeURIComponent(receiptId)}` : ''}`),
   savePurchase: (id: string | null, body: Record<string, unknown>) =>
     request<{ purchase: FlowPurchase }>(id ? `/stock-flow/purchases/${id}` : '/stock-flow/purchases', {
       method: id ? 'PUT' : 'POST',
-      body: json(body)
+      body: json({ flowKind: currentFlowKind(), ...body })
     }),
   deletePurchase: (id: string) => request<{ success: boolean }>(`/stock-flow/purchases/${id}`, { method: 'DELETE' }),
 
   receipts: (filter?: 'forDyeing' | 'forJob') =>
-    request<{ rows: FlowReceiptRow[] }>(`/stock-flow/receipts${filter ? `?${filter}=1` : ''}`),
+    request<{ rows: FlowReceiptRow[] }>(ofFlow(`/stock-flow/receipts${filter ? `?${filter}=1` : ''}`)),
   receipt: (id: string, exclude?: { dyeingId?: string; jobWorkId?: string }) => {
     const query = new URLSearchParams();
     if (exclude?.dyeingId) query.set('dyeingId', exclude.dyeingId);
@@ -2684,7 +2700,7 @@ export const stockFlowApi = {
   deleteDyeing: (id: string) => request<{ success: boolean }>(`/stock-flow/dyeings/${id}`, { method: 'DELETE' }),
 
   jobWorks: (forReceipt = false) =>
-    request<{ rows: FlowJobWorkRow[] }>(`/stock-flow/job-works${forReceipt ? '?forReceipt=1' : ''}`),
+    request<{ rows: FlowJobWorkRow[] }>(ofFlow(`/stock-flow/job-works${forReceipt ? '?forReceipt=1' : ''}`)),
   jobSource: (params: { receiptId?: string; dyeingId?: string; jobWorkId?: string }) => {
     const query = new URLSearchParams();
     if (params.receiptId) query.set('receiptId', params.receiptId);
@@ -2700,7 +2716,7 @@ export const stockFlowApi = {
     }),
   deleteJobWork: (id: string) => request<{ success: boolean }>(`/stock-flow/job-works/${id}`, { method: 'DELETE' }),
 
-  jobReceipts: () => request<{ rows: FlowJobReceiptRow[] }>('/stock-flow/job-receipts'),
+  jobReceipts: () => request<{ rows: FlowJobReceiptRow[] }>(ofFlow('/stock-flow/job-receipts')),
   jobReceiptSource: (jobWorkId: string, jobReceiptId?: string) =>
     request<{ source: JobReceiptSource }>(
       `/stock-flow/job-receipts/source?jobWorkId=${encodeURIComponent(jobWorkId)}${jobReceiptId ? `&jobReceiptId=${encodeURIComponent(jobReceiptId)}` : ''}`
@@ -2738,9 +2754,9 @@ export const stockFlowApi = {
     request<{ success: boolean }>(`/stock-flow/stitch-receipts/${id}/exported`, { method: 'POST', body: json({ lineId }) }),
   deleteStitchReceipt: (id: string) => request<{ success: boolean }>(`/stock-flow/stitch-receipts/${id}`, { method: 'DELETE' }),
 
-  readyDesigns: () => request<{ rows: ReadyUnit[] }>('/stock-flow/ready-designs'),
+  readyDesigns: () => request<{ rows: ReadyUnit[] }>(ofFlow('/stock-flow/ready-designs')),
   photoSends: (forReceipt = false) =>
-    request<{ rows: FlowPhotoSendRow[] }>(`/stock-flow/photo-sends${forReceipt ? '?forReceipt=1' : ''}`),
+    request<{ rows: FlowPhotoSendRow[] }>(ofFlow(`/stock-flow/photo-sends${forReceipt ? '?forReceipt=1' : ''}`)),
   photoSend: (id: string) => request<{ photoSend: FlowPhotoSend }>(`/stock-flow/photo-sends/${id}`),
   savePhotoSend: (id: string | null, body: Record<string, unknown>) =>
     request<{ photoSend: { id: string; sendNo: number } }>(id ? `/stock-flow/photo-sends/${id}` : '/stock-flow/photo-sends', {
@@ -2749,7 +2765,7 @@ export const stockFlowApi = {
     }),
   deletePhotoSend: (id: string) => request<{ success: boolean }>(`/stock-flow/photo-sends/${id}`, { method: 'DELETE' }),
 
-  photoReceipts: () => request<{ rows: FlowPhotoReceiptRow[] }>('/stock-flow/photo-receipts'),
+  photoReceipts: () => request<{ rows: FlowPhotoReceiptRow[] }>(ofFlow('/stock-flow/photo-receipts')),
   photoSource: (photoSendId: string, photoReceiptId?: string) =>
     request<{ source: PhotoSource }>(
       `/stock-flow/photo-receipts/source?photoSendId=${encodeURIComponent(photoSendId)}${photoReceiptId ? `&photoReceiptId=${encodeURIComponent(photoReceiptId)}` : ''}`
@@ -2762,8 +2778,8 @@ export const stockFlowApi = {
     }),
   deletePhotoReceipt: (id: string) => request<{ success: boolean }>(`/stock-flow/photo-receipts/${id}`, { method: 'DELETE' }),
 
-  packingStock: () => request<{ rows: ReadyUnit[] }>('/stock-flow/packing-stock'),
-  packings: () => request<{ rows: FlowPackingRow[] }>('/stock-flow/packings'),
+  packingStock: () => request<{ rows: ReadyUnit[] }>(ofFlow('/stock-flow/packing-stock')),
+  packings: () => request<{ rows: FlowPackingRow[] }>(ofFlow('/stock-flow/packings')),
   packing: (id: string) => request<{ packing: FlowPacking }>(`/stock-flow/packings/${id}`),
   savePacking: (id: string | null, body: Record<string, unknown>) =>
     request<{ packing: { id: string; packingNo: number } }>(id ? `/stock-flow/packings/${id}` : '/stock-flow/packings', {
@@ -2777,7 +2793,38 @@ export const stockFlowApi = {
       method: 'PUT',
       body: json(body)
     }),
-  report: <T,>(key: string) => request<T>(`/stock-flow/reports/${key}`)
+  report: <T,>(key: string) => request<T>(`/stock-flow/reports/${key}`),
+
+  greyPurchases: (pendingOnly = false) =>
+    request<{ rows: FlowGreyPurchaseRow[] }>(`/stock-flow/grey-purchases${pendingOnly ? '?pending=1' : ''}`),
+  greyPurchase: (id: string, millReceiptId?: string) =>
+    request<{ grey: FlowGreyPurchase }>(`/stock-flow/grey-purchases/${id}${millReceiptId ? `?millReceiptId=${encodeURIComponent(millReceiptId)}` : ''}`),
+  saveGreyPurchase: (id: string | null, body: Record<string, unknown>) =>
+    request<{ grey: { id: string; greyNo: number } }>(id ? `/stock-flow/grey-purchases/${id}` : '/stock-flow/grey-purchases', {
+      method: id ? 'PUT' : 'POST',
+      body: json(body)
+    }),
+  deleteGreyPurchase: (id: string) => request<{ success: boolean }>(`/stock-flow/grey-purchases/${id}`, { method: 'DELETE' }),
+
+  millReceipts: (forCutting = false) =>
+    request<{ rows: FlowMillReceiptRow[] }>(`/stock-flow/mill-receipts${forCutting ? '?forCutting=1' : ''}`),
+  millReceipt: (id: string, cuttingId?: string) =>
+    request<{ mill: FlowMillReceipt }>(`/stock-flow/mill-receipts/${id}${cuttingId ? `?cuttingId=${encodeURIComponent(cuttingId)}` : ''}`),
+  saveMillReceipt: (id: string | null, body: Record<string, unknown>) =>
+    request<{ mill: { id: string; millNo: number } }>(id ? `/stock-flow/mill-receipts/${id}` : '/stock-flow/mill-receipts', {
+      method: id ? 'PUT' : 'POST',
+      body: json(body)
+    }),
+  deleteMillReceipt: (id: string) => request<{ success: boolean }>(`/stock-flow/mill-receipts/${id}`, { method: 'DELETE' }),
+
+  cuttings: () => request<{ rows: FlowCuttingRow[] }>('/stock-flow/cuttings'),
+  cutting: (id: string) => request<{ cutting: FlowCutting }>(`/stock-flow/cuttings/${id}`),
+  saveCutting: (id: string | null, body: Record<string, unknown>) =>
+    request<{ cutting: { id: string; cuttingNo: number } }>(id ? `/stock-flow/cuttings/${id}` : '/stock-flow/cuttings', {
+      method: id ? 'PUT' : 'POST',
+      body: json(body)
+    }),
+  deleteCutting: (id: string) => request<{ success: boolean }>(`/stock-flow/cuttings/${id}`, { method: 'DELETE' })
 };
 
 export interface SubscriptionInvoice {

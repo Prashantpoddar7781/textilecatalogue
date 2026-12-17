@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Download, Loader2 } from 'lucide-react';
 import { StockFlowMeta, stockFlowApi } from '../../services/api';
 import {
-  FLOW_SECTIONS,
+  ALL_SECTIONS,
   FlowPhoto,
   FlowPurchase,
   FlowPurchaseRow,
@@ -15,6 +15,7 @@ import {
   flowQty,
   lineMtrs,
   perPiece,
+  pieceWord,
   receivedLineValue
 } from '../../utils/stockFlowCost';
 import {
@@ -85,7 +86,7 @@ const ReceiptList: React.FC<{ onOpen: (id: string) => void; onNew: () => void }>
             title={`Receipt ${row.receiptNo} · Challan ${row.challanNo}`}
             subtitle={`${flowDate(row.receiptDate)} · ${row.supplierName}${row.quality ? ` · ${row.quality}` : ''}`}
             stats={[
-              { label: 'Suit pcs', value: flowQty(row.suitPcs) },
+              { label: pieceWord() === 'suit' ? 'Suit pcs' : 'Sarees', value: flowQty(row.suitPcs) },
               { label: 'Per pc', value: flowMoney(row.perPieceCost), tone: 'teal' },
               ...(row.dupattaPendingPcs > 0 ? [{ label: 'Dupatta to dye', value: flowQty(row.dupattaPendingPcs), tone: 'amber' as const }] : [])
             ]}
@@ -313,7 +314,7 @@ const ReceiptForm: React.FC<{
         </div>
       </Card>
 
-      {FLOW_SECTIONS.map(section => {
+      {ALL_SECTIONS.map(section => {
         const rows = computed.rows.filter(row => row.source.section === section.key);
         if (!rows.length) return null;
         return (
@@ -348,7 +349,7 @@ const ReceiptForm: React.FC<{
 
       <Card title="Per piece cost">
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Suit pcs received">
+          <Field label={`${pieceWord(purchase.flowKind) === 'suit' ? 'Suit' : 'Saree'} pcs received`}>
             <NumInput
               value={suitTyped ? suitPcs : numText(computed.autoPcs)}
               onChange={value => { setSuitPcs(value); setSuitTyped(true); }}
@@ -361,7 +362,7 @@ const ReceiptForm: React.FC<{
         </p>
       </Card>
 
-      <CostCard summary={computed.summary} title="Cost of one suit" />
+      <CostCard summary={computed.summary} title={`Cost of one ${pieceWord(purchase.flowKind)}`} />
 
       <Card title="Remark">
         <textarea className={`${inputClass} min-h-[72px]`} value={remark} onChange={event => setRemark(event.target.value)} />
@@ -380,13 +381,17 @@ const ReceiptForm: React.FC<{
         </Card>
       )}
 
-      <SaveBar
-        saving={saving}
-        deleting={deleting}
-        label={editId ? 'Update receipt' : 'Save receipt'}
-        onSave={save}
-        onDelete={editId ? remove : undefined}
-      />
+      {purchase.flowKind === 'saree-mill' ? (
+        <Notice error="This receipt is written by a saree cutting. Change it on the cutting step." />
+      ) : (
+        <SaveBar
+          saving={saving}
+          deleting={deleting}
+          label={editId ? 'Update receipt' : 'Save receipt'}
+          onSave={save}
+          onDelete={editId ? remove : undefined}
+        />
+      )}
       {picker}
     </>
   );

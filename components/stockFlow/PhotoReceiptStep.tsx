@@ -11,6 +11,7 @@ import {
   flowMoney,
   flowQty,
   photoRows,
+  pieceWord,
   round2
 } from '../../utils/stockFlowCost';
 import {
@@ -346,7 +347,7 @@ const PhotoReceiptForm: React.FC<{
           >
             <DesignPhotos photos={unit.designPhotos} />
             <div className="my-2 flex flex-wrap gap-1.5">
-              <Chip tone="teal">{flowQty(unit.pcs)} pcs (step 7)</Chip>
+              <Chip tone="teal">{flowQty(unit.pcs)} pcs</Chip>
               <Chip>{unit.stitcherName}</Chip>
               {unit.challanNo && <Chip>Ch {unit.challanNo}</Chip>}
               {unit.bottomPending && <Chip tone="rose">Bottom cost pending</Chip>}
@@ -376,7 +377,7 @@ const PhotoReceiptForm: React.FC<{
                   />
                 </div>
                 <div className="mt-3">
-                  <DesignCostTable rows={cost.rows} total={cost.total} totalLabel="Cost of one suit so far" />
+                  <DesignCostTable rows={cost.rows} total={cost.total} totalLabel={`Cost of one ${pieceWord(unit.flowKind)} so far`} />
                 </div>
               </>
             ) : (

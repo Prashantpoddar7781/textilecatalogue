@@ -159,7 +159,7 @@ const App: React.FC = () => {
   const erpGreyPurchaseReturnMatch = pathname.match(/^\/erp\/grey-purchase-return\/?$/);
   const erpMillReceiptMatch = pathname.match(/^\/erp\/mill-receipt\/?$/);
   const erpCuttingCostMatch = pathname.match(/^\/erp\/cutting-cost\/?$/);
-  const stockFlowPages = '(purchase|receipt|dyeing|job-work|job-receipt|stitching|stitch-receipt|photo-send|photo-receipt|packing|reports)(?:\\/([a-z-]+))?';
+  const stockFlowPages = '(purchase|receipt|dyeing|job-work|job-receipt|stitching|stitch-receipt|photo-send|photo-receipt|packing|grey|mill|cutting|reports)(?:\\/([a-z-]+))?';
   const stockFlowMatch = pathname.match(new RegExp(`^\\/stock-flow(?:\\/${stockFlowPages})?\\/?$`));
   const erpStockFlowMatch = pathname.match(new RegExp(`^\\/erp\\/stock-flow(?:\\/${stockFlowPages})?\\/?$`));
   const erpWorkDespatchMatch = pathname.match(/^\/erp\/work-despatch\/?$/);

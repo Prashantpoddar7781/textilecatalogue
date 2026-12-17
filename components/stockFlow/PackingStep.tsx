@@ -12,6 +12,7 @@ import {
   flowQty,
   newFlowId,
   packingRows,
+  pieceWord,
   round2
 } from '../../utils/stockFlowCost';
 import {
@@ -362,7 +363,7 @@ const PackingForm: React.FC<{
             </div>
           </div>
           <div className="mt-3">
-            <DesignCostTable rows={cost.rows} total={cost.total} totalLabel="Final cost of one suit" />
+            <DesignCostTable rows={cost.rows} total={cost.total} totalLabel={`Final cost of one ${pieceWord(line.unit.flowKind)}`} />
           </div>
           <p className="mt-1.5 text-right text-xs font-bold text-slate-500">
             {flowQty(line.unit.pcs)} pcs · stock value {flowMoney(round2(cost.total * line.unit.pcs))}

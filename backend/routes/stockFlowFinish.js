@@ -29,6 +29,11 @@ const router = express.Router();
 
 const unitsByKey = (state) => new Map(state.readyUnits().map(unit => [unit.key, unit]));
 
+/** The flow a list is for (suit, saree-resale, saree-mill); every flow when the query names none. */
+const kindQuery = (req) => (['suit', 'saree-resale', 'saree-mill'].includes(req.query?.kind) ? req.query.kind : null);
+const ofKind = (req, unit) => !kindQuery(req) || unit?.flowKind === kindQuery(req);
+const anyOfKind = (req, units) => !kindQuery(req) || units.some(unit => ofKind(req, unit));
+
 // ---------- step 8: sent for photo ----------
 
 function buildSendLines(state, body, existing) {
@@ -79,13 +84,15 @@ async function buildSend(userId, body, existing) {
 
 router.get('/ready-designs', ...guard, handle(async (req, res) => {
   const state = await loadFlowState(prisma, req.user.userId);
-  res.json({ rows: state.readyUnits() });
+  res.json({ rows: state.readyUnits().filter(unit => ofKind(req, unit)) });
 }));
 
 router.get('/photo-sends', ...guard, handle(async (req, res) => {
   const state = await loadFlowState(prisma, req.user.userId);
   const units = unitsByKey(state);
-  let rows = [...state.photoSends].reverse().map(send => {
+  const sends = [...state.photoSends].reverse().filter(send => anyOfKind(req,
+    asArray(send.lines).map(line => units.get(unitKey(line.stitchReceiptId, line.stitchReceiptLineId)))));
+  let rows = sends.map(send => {
     const lines = asArray(send.lines).map(line => units.get(unitKey(line.stitchReceiptId, line.stitchReceiptLineId)));
     const receivedCount = asArray(send.lines).filter(line => state.photoBySendLine.get(`${send.id}:${line.id}`)).length;
     return {
@@ -222,8 +229,9 @@ async function buildPhotoReceipt(userId, body, existing) {
 router.get('/photo-receipts', ...guard, handle(async (req, res) => {
   const state = await loadFlowState(prisma, req.user.userId);
   const units = unitsByKey(state);
+  const unitsOfSend = (send) => asArray(send?.lines).map(line => units.get(unitKey(line.stitchReceiptId, line.stitchReceiptLineId)));
   res.json({
-    rows: [...state.photoReceipts].reverse().map(receipt => {
+    rows: [...state.photoReceipts].reverse().filter(receipt => anyOfKind(req, unitsOfSend(state.photoSend.get(receipt.photoSendId)))).map(receipt => {
       const send = state.photoSend.get(receipt.photoSendId);
       const lines = asArray(receipt.lines);
       const unitOf = (line) => {
@@ -365,14 +373,14 @@ async function buildPacking(userId, body, existing) {
 
 router.get('/packing-stock', ...guard, handle(async (req, res) => {
   const state = await loadFlowState(prisma, req.user.userId);
-  res.json({ rows: packingStock(state).filter(unit => !unit.packingId) });
+  res.json({ rows: packingStock(state).filter(unit => !unit.packingId && ofKind(req, unit)) });
 }));
 
 router.get('/packings', ...guard, handle(async (req, res) => {
   const state = await loadFlowState(prisma, req.user.userId);
   const units = state.readyUnits();
   res.json({
-    rows: [...state.packings].reverse().map(packing => {
+    rows: [...state.packings].reverse().filter(packing => anyOfKind(req, units.filter(unit => unit.packingId === packing.id))).map(packing => {
       const mine = units.filter(unit => unit.packingId === packing.id);
       return {
         id: packing.id,
@@ -677,6 +685,7 @@ function stitchingReport(s) {
   for (const receipt of s.jobReceipts) {
     const job = s.job.get(receipt.jobWorkId);
     const purchase = s.jobPurchase(job);
+    if ((purchase?.flowKind || 'suit') !== 'suit') continue;
     for (const line of asArray(receipt.lines)) {
       const availablePcs = round2(pos(line.pcs) - (s.stitchedByJobReceiptLine.get(`${receipt.id}:${line.id}`) || 0));
       if (availablePcs <= EPS) continue;
@@ -759,7 +768,7 @@ function stitchingReport(s) {
 function bottomReport(s) {
   const rows = [];
   for (const purchase of s.purchases) {
-    if (s.hasBottom(purchase)) continue;
+    if (s.hasBottom(purchase) || (purchase.flowKind || 'suit') !== 'suit') continue;
     const base = {
       purchaseId: purchase.id,
       challanNo: purchase.challanNo,

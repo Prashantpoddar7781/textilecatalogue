@@ -3,15 +3,55 @@
  * the same logic on the server; keep the two in step.
  */
 
-export type FlowSection = 'top' | 'bottom' | 'dupatta';
+export type FlowSection = 'top' | 'bottom' | 'dupatta' | 'saree' | 'grey' | 'process' | 'cutting';
 export type RatePer = 'M' | 'PCS';
 export type DyeingPer = 'PCS' | 'M' | 'LUMP';
+export type FlowKind = 'suit' | 'saree-resale' | 'saree-mill';
 
 export const FLOW_SECTIONS: Array<{ key: FlowSection; label: string; parts: string[] }> = [
   { key: 'top', label: 'Top cut', parts: ['FRONT', 'BACK', 'LACE', 'SLEEVE'] },
   { key: 'bottom', label: 'Bottom cut', parts: ['BOTTOM', 'BOTTOM WITH INNER'] },
   { key: 'dupatta', label: 'Dupatta cut', parts: ['DUPATTA'] }
 ];
+
+/** Saree resale: one saree cut. */
+export const SAREE_SECTIONS: Array<{ key: FlowSection; label: string; parts: string[] }> = [
+  { key: 'saree', label: 'Saree cut', parts: ['SAREE'] }
+];
+
+/** Saree mill: the lines a cutting entry writes on its own challan. */
+export const MILL_SECTIONS: Array<{ key: FlowSection; label: string; parts: string[] }> = [
+  { key: 'grey', label: 'Grey cut', parts: ['GREY'] },
+  { key: 'process', label: 'Printing / dyeing cut', parts: ['PRINTING / DYEING'] },
+  { key: 'cutting', label: 'Cutting cut', parts: ['CUTTING'] }
+];
+
+export const ALL_SECTIONS = [...FLOW_SECTIONS, ...SAREE_SECTIONS, ...MILL_SECTIONS];
+
+const FLOW_KIND_KEY = 'stockFlowKind';
+
+/** Suit, saree resale or saree mill, as last chosen on this device. */
+export function currentFlowKind(): FlowKind {
+  try {
+    const saved = localStorage.getItem(FLOW_KIND_KEY);
+    return saved === 'saree-resale' || saved === 'saree-mill' ? saved : 'suit';
+  } catch {
+    return 'suit';
+  }
+}
+
+export function saveFlowKind(kind: FlowKind) {
+  try {
+    localStorage.setItem(FLOW_KIND_KEY, kind);
+  } catch {
+    // private mode: the choice lasts for this page only
+  }
+}
+
+export const pieceWord = (kind: FlowKind = currentFlowKind()) => (kind === 'suit' ? 'suit' : 'saree');
+
+export const sectionsForKind = (kind: FlowKind) =>
+  (kind === 'saree-resale' ? SAREE_SECTIONS : kind === 'saree-mill' ? MILL_SECTIONS : FLOW_SECTIONS);
 
 export interface FlowPhoto {
   url: string;
@@ -39,6 +79,7 @@ export interface PurchaseLineView extends PurchaseLine {
 
 export interface FlowPurchase {
   id: string;
+  flowKind?: FlowKind;
   challanNo: string;
   purchaseDate: string;
   supplierName: string;
@@ -300,7 +341,7 @@ export function receivedLineValue({ pcs, mtrs, costPerMtr, costPerPc }: {
 }
 
 export function sectionValues(lines: Array<{ section: FlowSection; value: number }>) {
-  const totals: Record<FlowSection, number> = { top: 0, bottom: 0, dupatta: 0 };
+  const totals = Object.fromEntries(ALL_SECTIONS.map(section => [section.key, 0])) as Record<FlowSection, number>;
   for (const line of lines || []) {
     if (totals[line.section] === undefined) continue;
     totals[line.section] = round2(totals[line.section] + (Number(line.value) || 0));
@@ -332,13 +373,13 @@ export function costSummary({ receiptLines, suitPcs, perDupattaCharge = 0 }: {
 }): CostSummary {
   const values = sectionValues(receiptLines);
   const pcs = Number(suitPcs) || 0;
-  const sections = FLOW_SECTIONS.map(section => ({
+  const sections = ALL_SECTIONS.map(section => ({
     key: section.key,
-    label: section.label.replace(' cut', ' fabric'),
+    label: section.label.replace(' cut', section.key === 'process' || section.key === 'cutting' ? '' : ' fabric'),
     amount: values[section.key],
     perSuit: perPiece(values[section.key], pcs)
   })).filter(row => row.amount > 0);
-  const fabricTotal = round2(values.top + values.bottom + values.dupatta);
+  const fabricTotal = round2(Object.values(values).reduce((total, value) => total + value, 0));
   const fabricPerSuit = perPiece(fabricTotal, pcs);
   const dyeing = round2(perDupattaCharge);
   return {
@@ -586,6 +627,164 @@ export interface ReadyUnit {
   totalCost: number;
   stockValue: number;
   daysAtStage: number;
+  /** A saree has no stitching: its finished design is the job work receipt line. */
+  flowKind: FlowKind;
+  entryStep: 'stitch-receipt' | 'job-receipt';
+}
+
+export interface FlowGreyPurchase {
+  id: string;
+  greyNo: number;
+  purchaseDate: string;
+  weaverName: string;
+  quality?: string | null;
+  takas: number;
+  mtrs: number;
+  totalCost: number;
+  costPerMtr: number;
+  remark?: string | null;
+  photos: FlowPhoto[];
+  sentMtrs: number;
+  pendingMtrs: number;
+  millReceipts: Array<{ id: string; millNo: number; receiptDate: string; mtrsSent: number }>;
+}
+
+export interface FlowGreyPurchaseRow {
+  id: string;
+  greyNo: number;
+  purchaseDate: string;
+  weaverName: string;
+  quality?: string | null;
+  takas: number;
+  mtrs: number;
+  totalCost: number;
+  sentMtrs: number;
+  pendingMtrs: number;
+  thumb?: string;
+}
+
+export interface FlowMillReceipt {
+  id: string;
+  millNo: number;
+  receiptDate: string;
+  greyPurchaseId: string;
+  millName?: string | null;
+  mtrsSent: number;
+  mtrsReceived: number;
+  shortageMtrs: number;
+  shortagePercent: number;
+  greyCost: number;
+  ratePerMtr: number;
+  processCost: number;
+  totalCost: number;
+  costPerMtr: number;
+  remark?: string | null;
+  photos: FlowPhoto[];
+  cutMtrs: number;
+  pendingMtrs: number;
+  grey: FlowGreyPurchase;
+  cuttings: Array<{ id: string; cuttingNo: number; cuttingDate: string; mtrsUsed: number; totalSarees: number }>;
+}
+
+export interface FlowMillReceiptRow {
+  id: string;
+  millNo: number;
+  receiptDate: string;
+  greyNo: number;
+  weaverName: string;
+  millName?: string | null;
+  mtrsSent: number;
+  mtrsReceived: number;
+  shortagePercent: number;
+  totalCost: number;
+  costPerMtr: number;
+  cutMtrs: number;
+  pendingMtrs: number;
+  thumb?: string;
+}
+
+export interface FlowCutting {
+  id: string;
+  cuttingNo: number;
+  cuttingDate: string;
+  millReceiptId: string;
+  cutterName?: string | null;
+  mtrsUsed: number;
+  cutPerSaree: number;
+  totalSarees: number;
+  greyCost: number;
+  processCost: number;
+  chargePerSaree: number;
+  cuttingAmount: number;
+  totalCost: number;
+  costPerSaree: number;
+  remark?: string | null;
+  photos: FlowPhoto[];
+  receiptId?: string | null;
+  jobAllottedPcs: number;
+  mill: FlowMillReceipt;
+}
+
+export interface FlowCuttingRow {
+  id: string;
+  cuttingNo: number;
+  cuttingDate: string;
+  millNo: number;
+  greyNo: number;
+  weaverName: string;
+  millName?: string | null;
+  mtrsUsed: number;
+  cutPerSaree: number;
+  totalSarees: number;
+  totalCost: number;
+  costPerSaree: number;
+  jobAvailablePcs: number;
+  thumb?: string;
+}
+
+/** Cost of the metres sent to the mill: the grey bill spread on its metres. */
+export function millReceiptCost({ greyMtrs, greyCost, mtrsSent, mtrsReceived, ratePerMtr }: {
+  greyMtrs: number;
+  greyCost: number;
+  mtrsSent: number;
+  mtrsReceived: number;
+  ratePerMtr: number;
+}) {
+  const sent = Number(mtrsSent) || 0;
+  const received = Number(mtrsReceived) || 0;
+  const carried = greyMtrs > 0 ? round2((Number(greyCost) || 0) * sent / greyMtrs) : 0;
+  const shortageMtrs = round2(sent - received);
+  const shortagePercent = sent > 0 ? round2(shortageMtrs / sent * 100) : 0;
+  const processCost = round2(received * (Number(ratePerMtr) || 0));
+  const totalCost = round2(carried + processCost);
+  return {
+    greyCost: carried,
+    shortageMtrs,
+    shortagePercent,
+    processCost,
+    totalCost,
+    costPerMtr: received > 0 ? Math.round(totalCost / received * 10000) / 10000 : 0
+  };
+}
+
+/** Sarees from metres and cut: whole sarees only, rounded down. */
+export const sareesFromCut = (mtrs: number, cut: number) => (cut > 0 ? Math.floor((Number(mtrs) || 0) / cut + 1e-9) : 0);
+export const cutFromSarees = (mtrs: number, sarees: number) => (sarees > 0 ? round2((Number(mtrs) || 0) / sarees) : 0);
+
+export function cuttingCost({ millMtrsReceived, millGreyCost, millProcessCost, mtrsUsed, totalSarees, chargePerSaree }: {
+  millMtrsReceived: number;
+  millGreyCost: number;
+  millProcessCost: number;
+  mtrsUsed: number;
+  totalSarees: number;
+  chargePerSaree: number;
+}) {
+  const share = millMtrsReceived > 0 ? (Number(mtrsUsed) || 0) / millMtrsReceived : 0;
+  const greyCost = round2((Number(millGreyCost) || 0) * share);
+  const processCost = round2((Number(millProcessCost) || 0) * share);
+  const cuttingAmount = round2((Number(totalSarees) || 0) * (Number(chargePerSaree) || 0));
+  const totalCost = round2(greyCost + processCost + cuttingAmount);
+  return { greyCost, processCost, cuttingAmount, totalCost, costPerSaree: perPiece(totalCost, totalSarees) };
 }
 
 export const READY_STATUS_LABEL: Record<ReadyStatus, string> = {

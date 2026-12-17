@@ -5,13 +5,16 @@ import { prepareBillImage } from '../../utils/photoEntry';
 import {
   CostRow,
   CostSummary,
+  FlowKind,
   FlowPhoto,
   READY_STATUS_LABEL,
   ReadyStatus,
   ReadyUnit,
+  currentFlowKind,
   flowDate,
   flowMoney,
-  flowQty
+  flowQty,
+  pieceWord
 } from '../../utils/stockFlowCost';
 import { ErpSession } from '../../types';
 import { ErpTopMenu } from '../ErpTopMenu';
@@ -26,9 +29,14 @@ export type FlowStep =
   | 'stitch-receipt'
   | 'photo-send'
   | 'photo-receipt'
-  | 'packing';
+  | 'packing'
+  | 'grey'
+  | 'mill'
+  | 'cutting';
 
-export const FLOW_STEPS: Array<{ key: FlowStep; no: number; title: string; short: string; description: string }> = [
+type StepInfo = { key: FlowStep; no: number; title: string; short: string; description: string };
+
+export const FLOW_STEPS: StepInfo[] = [
   {
     key: 'purchase',
     no: 1,
@@ -101,6 +109,54 @@ export const FLOW_STEPS: Array<{ key: FlowStep; no: number; title: string; short
   }
 ];
 
+const MILL_STEPS: StepInfo[] = [
+  {
+    key: 'grey',
+    no: 1,
+    title: 'Grey Purchase',
+    short: 'Grey',
+    description: 'Weaver name, number of takas, total metres received and the total cost.'
+  },
+  {
+    key: 'mill',
+    no: 2,
+    title: 'Mill Receipt',
+    short: 'Mill',
+    description: 'Import a grey purchase: metres sent and received, shortage, printing / dyeing per metre, and the cost so far.'
+  },
+  {
+    key: 'cutting',
+    no: 3,
+    title: 'Cutting',
+    short: 'Cutting',
+    description: 'Import a mill receipt: cut per saree or total sarees, cutting charge, and the cost of one saree.'
+  }
+];
+
+const SAREE_TEXT: Partial<Record<FlowStep, Partial<StepInfo>>> = {
+  purchase: { title: 'Saree Purchase', description: 'Supplier challan with the saree cut, rate, total and per saree cost.' },
+  receipt: { title: 'Saree Receipt', description: 'Import a saree purchase challan and track how much of it has arrived.' },
+  'job-work': { description: 'Give sarees to khatawalas, split them into programs / designs, and cost each design.' },
+  'job-receipt': { description: 'Sarees of each design received back. A saree has no stitching, so these are the finished designs.' },
+  'photo-send': { description: 'Every finished saree design, and which ones are sent to the photographer.' },
+  packing: { description: 'Packing type and cost per pc, and the final cost of one saree.' }
+};
+
+export const FLOW_KIND_LABEL: Record<FlowKind, string> = {
+  suit: 'Suit',
+  'saree-resale': 'Saree · Resale',
+  'saree-mill': 'Saree · Mill'
+};
+
+/** Steps of one flow, numbered for that flow. A saree skips dupatta dyeing and stitching. */
+export function flowSteps(kind: FlowKind): StepInfo[] {
+  if (kind === 'suit') return FLOW_STEPS;
+  const later: FlowStep[] = ['job-work', 'job-receipt', 'photo-send', 'photo-receipt', 'packing'];
+  const head = kind === 'saree-mill' ? MILL_STEPS : FLOW_STEPS.filter(item => item.key === 'purchase' || item.key === 'receipt');
+  return [...head, ...FLOW_STEPS.filter(item => later.includes(item.key))]
+    .map((item, index) => ({ ...item, ...SAREE_TEXT[item.key], no: index + 1 }));
+}
+
 /** Path of the stock flow on this screen: /stock-flow or /erp/stock-flow. */
 export const flowBase = () => window.location.pathname.match(/^(.*?\/stock-flow)/)?.[1] || '/stock-flow';
 
@@ -146,12 +202,13 @@ export function useFlowQuery() {
 export const FlowShell: React.FC<{
   base: string;
   step?: FlowStep | 'reports';
+  kind: FlowKind;
   title: string;
   erpSession?: ErpSession | null;
   isErp: boolean;
   onBack: () => void;
   children: React.ReactNode;
-}> = ({ base, step, title, erpSession, isErp, onBack, children }) => (
+}> = ({ base, step, kind, title, erpSession, isErp, onBack, children }) => (
   <div className="min-h-screen bg-slate-100 pb-28">
     {isErp ? (
       <ErpTopMenu title={title} onBackToCatalogue={onBack} erpSession={erpSession} showSessionActions />
@@ -179,9 +236,9 @@ export const FlowShell: React.FC<{
           href={base}
           className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-black ${!step ? 'bg-teal-700 text-white' : 'bg-slate-100 text-slate-700'}`}
         >
-          All steps
+          {FLOW_KIND_LABEL[kind]} · All steps
         </a>
-        {FLOW_STEPS.map(item => (
+        {flowSteps(kind).map(item => (
           <a
             key={item.key}
             href={`${base}/${item.key}`}
@@ -729,7 +786,7 @@ export const UnitCard: React.FC<{
       <button type="button" onClick={onOpen || onSelect} className="min-w-0 flex-1 text-left">
         <p className="truncate text-sm font-black text-slate-900">{unit.designName}</p>
         <p className="truncate text-xs font-semibold text-slate-500">
-          Ready {unit.stitchReceiptNo} · {flowDate(unit.readyDate)} · {unit.stitcherName}
+          {unit.entryStep === 'job-receipt' ? 'Job rec' : 'Ready'} {unit.stitchReceiptNo} · {flowDate(unit.readyDate)} · {unit.stitcherName}
           {unit.challanNo ? ` · Ch ${unit.challanNo}` : ''}
         </p>
         <div className="mt-1 flex flex-wrap gap-1">
@@ -749,11 +806,12 @@ export const CostCard: React.FC<{
   summary: CostSummary;
   title?: string;
   extra?: Array<{ label: string; perSuit: number }>;
-}> = ({ summary, title = 'Cost of one suit till now', extra: extraRows }) => {
+}> = ({ summary, title, extra: extraRows }) => {
+  const word = pieceWord(currentFlowKind());
   const extra = extraRows || [];
   const total = Math.round((summary.totalPerSuit + extra.reduce((acc, row) => acc + row.perSuit, 0)) * 100) / 100;
   return (
-    <Card title={title}>
+    <Card title={title || `Cost of one ${word} till now`}>
       <div className="divide-y divide-slate-100 text-sm">
         {summary.sections.map(row => (
           <div key={row.key} className="flex items-center justify-between py-2">
@@ -774,12 +832,12 @@ export const CostCard: React.FC<{
           </div>
         ))}
         <div className="flex items-center justify-between pt-2.5">
-          <span className="text-base font-black text-slate-900">Total per suit</span>
+          <span className="text-base font-black text-slate-900">Total per {word}</span>
           <span className="text-xl font-black tabular-nums text-teal-800">{flowMoney(total)}</span>
         </div>
       </div>
       <p className="mt-2 text-[11px] font-semibold text-slate-500">
-        Fabric on {summary.suitPcs} suit pcs · fabric total {flowMoney(summary.fabricTotal)}
+        Cost on {summary.suitPcs} {word} pcs · total {flowMoney(summary.fabricTotal)}
       </p>
     </Card>
   );

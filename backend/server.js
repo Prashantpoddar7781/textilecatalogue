@@ -39,6 +39,7 @@ import gstRoutes from './routes/gst.js';
 import photoEntryRoutes from './routes/photoEntry.js';
 import stockFlowRoutes from './routes/stockFlow.js';
 import stockFlowFinishRoutes from './routes/stockFlowFinish.js';
+import stockFlowSareeRoutes from './routes/stockFlowSaree.js';
 import appRoutes from './routes/app.js';
 import adminRoutes from './routes/admin.js';
 import { startDesignImageMigration } from './utils/designImages.js';
@@ -175,6 +176,7 @@ try {
   app.use('/api/photo-entry', photoEntryRoutes);
   app.use('/api/stock-flow', stockFlowRoutes);
   app.use('/api/stock-flow', stockFlowFinishRoutes);
+  app.use('/api/stock-flow', stockFlowSareeRoutes);
   app.use('/api/app', appRoutes);
   app.use('/api/admin', adminRoutes);
   console.log('Routes configured: /api/auth, /api/billing, /api/designs, /api/users, /api/catalogues, /api/contacts, /api/customers, /api/share-links, /api/orders, /api/invoices, /api/purchases, /api/bank-entries, /api/credit-debit-notes, /api/ledger, /api/erp-users, /api/erp-auth, /api/grey-purchases, /api/grey-dispatches, /api/grey-purchase-returns, /api/app');
