@@ -300,27 +300,6 @@ export const designsApi = {
   getById: async (id: string) => {
     return request<any>(`/designs/${id}`);
   },
-  searchByPhoto: async (image: string) => {
-    return request<{
-      matches: Array<{
-        id: string;
-        name: string;
-        designCode: string;
-        fabric: string;
-        description: string;
-        color: string;
-        imageThumb: string;
-        catalogueId: string;
-        catalogueName: string;
-        basePrice: number;
-        score: number;
-      }>;
-      pending: number;
-    }>('/designs/search-by-photo', {
-      method: 'POST',
-      body: JSON.stringify({ image })
-    });
-  },
   getPublicById: async (id: string) => {
     return request<any>(`/designs/public/${id}`);
   },

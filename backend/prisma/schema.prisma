@@ -454,7 +454,6 @@ model Design {
   shareLinkDesigns     ShareLinkDesign[]
   shareLinkDesignViews ShareLinkDesignView[]
   orders               Order[]
-  fingerprint          DesignFingerprint?
   createdAt            DateTime              @default(now())
   updatedAt            DateTime              @updatedAt
 
@@ -462,17 +461,6 @@ model Design {
   @@index([catalogueId])
   @@index([fabric])
   @@index([createdAt])
-}
-
-// Photo-search signature. Kept off Design so catalogue and ERP reads never load it.
-model DesignFingerprint {
-  designId  String   @id
-  userId    String
-  vector    Float[]
-  updatedAt DateTime @updatedAt
-  design    Design   @relation(fields: [designId], references: [id], onDelete: Cascade)
-
-  @@index([userId])
 }
 
 model Contact {

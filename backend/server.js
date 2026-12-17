@@ -42,7 +42,6 @@ import stockFlowFinishRoutes from './routes/stockFlowFinish.js';
 import appRoutes from './routes/app.js';
 import adminRoutes from './routes/admin.js';
 import { startDesignImageMigration } from './utils/designImages.js';
-import { startDesignFingerprintBackfill } from './utils/designFingerprint.js';
 
 dotenv.config();
 
@@ -208,7 +207,6 @@ try {
     console.log(`🌐 Health check: http://${HOST}:${PORT}/health`);
     console.log(`🔐 Auth routes: http://${HOST}:${PORT}/api/auth/*`);
     startDesignImageMigration(prisma);
-    startDesignFingerprintBackfill();
   });
 
   server.on('error', (error) => {
