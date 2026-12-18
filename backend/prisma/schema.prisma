@@ -1454,6 +1454,7 @@ model BankEntry {
   referenceNumber       String?
   chequeNumber          String?
   chequeDate            DateTime?
+  reconDate             DateTime?
   slipNumber            String?
   billNumber            String?
   billAllocations       Json?

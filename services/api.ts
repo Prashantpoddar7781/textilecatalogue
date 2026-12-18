@@ -1476,6 +1476,42 @@ export const bankEntriesApi = {
       method: 'DELETE'
     });
   },
+  reconciliation: async (params: { bankName: string; fromDate?: string; toDate?: string }) => {
+    const query = new URLSearchParams();
+    query.set('bankName', params.bankName);
+    if (params.fromDate) query.set('fromDate', params.fromDate);
+    if (params.toDate) query.set('toDate', params.toDate);
+    return request<{
+      companyName: string;
+      bankName: string;
+      accountType: string;
+      fromDate: string;
+      toDate: string;
+      broughtForward: number;
+      rows: Array<{
+        id: string;
+        date: string;
+        drawee: string;
+        chequeNumber: string;
+        voucherNumber: string;
+        referenceAccount: string;
+        receipt: number;
+        payment: number;
+        chequeDate: string;
+        reconDate: string;
+        editPath: string;
+      }>;
+      bookReceipt: number;
+      bookPayment: number;
+      bookBalance: number;
+    }>(`/bank-entries/reconciliation?${query.toString()}`);
+  },
+  saveReconciliation: async (id: string, reconDate: string) => {
+    return request<{ id: string; reconDate: string }>(`/bank-entries/${id}/reconciliation`, {
+      method: 'PATCH',
+      body: JSON.stringify({ reconDate })
+    });
+  },
   chequeReturn: async (id: string, body: { returnDate: string; represent: boolean }) => {
     return request<{ entry: BankEntry; payment: BankEntry; deposit: BankEntry | null }>(`/bank-entries/${id}/cheque-return`, {
       method: 'POST',

@@ -423,6 +423,24 @@ export const AccountLedgerPage: React.FC<Props> = ({ onBack, erpSession, initial
                           Calculate Interest
                         </button>
                       )}
+                      {selectedParty.partyType !== 'company' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const account = accountByName.get(selectedParty.partyName.trim().toLowerCase());
+                            const type = String(account?.accountType || '').trim().toUpperCase();
+                            if (account && type !== 'BANK' && !type.includes('NBFC')) {
+                              setError('Bank reconciliation opens for a bank or NBFC account.');
+                              return;
+                            }
+                            rememberErpReturn();
+                            window.location.href = `/erp/bank-reconciliation?bank=${encodeURIComponent(selectedParty.partyName)}`;
+                          }}
+                          className="rounded-xl bg-indigo-700 px-3 py-2 text-xs font-black uppercase text-white"
+                        >
+                          Bank Reconciliation
+                        </button>
+                      )}
                     </div>
                   </div>
                   <div className="rounded-2xl bg-sky-50 px-4 py-3 text-right">

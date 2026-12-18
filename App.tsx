@@ -64,6 +64,7 @@ import { PurchaseGoods194qPage } from './components/PurchaseGoods194qPage';
 import { JournalVoucherPage } from './components/JournalVoucherPage';
 import { parseNoteTypeFromPath } from './constants/creditDebitNoteTypes';
 import { BankEntriesPage } from './components/BankEntriesPage';
+import { BankReconciliationPage } from './components/BankReconciliationPage';
 import { SearchableFilterSelect } from './components/SearchableFilterSelect';
 import { LoginDialog } from './components/LoginDialog';
 import { PricingDialog } from './components/PricingDialog';
@@ -151,6 +152,7 @@ const App: React.FC = () => {
   const erpPurchaseScanMatch = pathname.match(/^\/erp\/purchase\/scan\/?$/);
   const erpExpensesMatch = pathname.match(/^\/erp\/expenses\/?$/);
   const erpLedgerMatch = pathname.match(/^\/erp\/ledger\/?$/);
+  const erpBankReconMatch = pathname.match(/^\/erp\/bank-reconciliation\/?$/);
   const erpUtilitiesMatch = pathname.match(/^\/erp\/utilities\/?$/);
   const erpUsersMatch = pathname.match(/^\/erp\/utilities\/users\/?$/);
   const erpCompanyMatch = pathname.match(/^\/erp\/masters\/company\/?$/);
@@ -1348,6 +1350,10 @@ const App: React.FC = () => {
 
   if (erpLedgerMatch) {
     return <AccountLedgerPage erpSession={erpSession} onBack={() => { window.location.href = '/erp'; }} />;
+  }
+
+  if (erpBankReconMatch) {
+    return <BankReconciliationPage erpSession={erpSession} onBack={() => { window.location.href = '/erp'; }} />;
   }
 
   if (erpMatch) {

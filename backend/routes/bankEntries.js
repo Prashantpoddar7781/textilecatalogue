@@ -26,6 +26,11 @@ import {
   sameAccountName
 } from '../utils/orderBilling.js';
 import { applyInterestFields } from '../utils/interestCalculation.js';
+import {
+  assertBankReconAccount,
+  buildBankReconciliation,
+  parseReconDay
+} from '../utils/bankReconciliation.js';
 import { buildCustomerLedger, buildSupplierLedger } from '../utils/accountLedger.js';
 import {
   ERP_TRANSACTION_TYPES,
@@ -1268,6 +1273,41 @@ router.get('/', authenticateToken, requireActiveSubscription, async (req, res, n
 
     res.json({ entries });
   } catch (error) {
+    next(error);
+  }
+});
+
+router.get('/reconciliation', authenticateToken, requireActiveSubscription, async (req, res, next) => {
+  try {
+    const statement = await buildBankReconciliation(prisma, req.user.userId, {
+      bankName: req.query.bankName,
+      fromDate: req.query.fromDate,
+      toDate: req.query.toDate
+    });
+    res.json(statement);
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message });
+    next(error);
+  }
+});
+
+router.patch('/:id/reconciliation', authenticateToken, requireActiveSubscription, async (req, res, next) => {
+  try {
+    const entry = await prisma.bankEntry.findFirst({
+      where: { id: req.params.id, userId: req.user.userId }
+    });
+    if (!entry) return res.status(404).json({ error: 'Bank entry not found' });
+    await assertBankReconAccount(prisma, req.user.userId, entry.bankName);
+    const raw = req.body?.reconDate;
+    const reconDate = raw ? parseReconDay(raw) : null;
+    if (raw && !reconDate) return res.status(400).json({ error: 'Type the statement date.' });
+    const updated = await prisma.bankEntry.update({
+      where: { id: entry.id },
+      data: { reconDate }
+    });
+    res.json({ id: updated.id, reconDate: updated.reconDate ? String(req.body.reconDate).slice(0, 10) : '' });
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message });
     next(error);
   }
 });

@@ -14,6 +14,7 @@ function labelFor(value: string) {
   const path = pagePath(value);
   if (path === '/erp') return 'Back to ERP';
   if (path.startsWith('/erp/reports') || path === '/erp/gst' || path === '/erp/ledger') return 'Back to report';
+  if (path === '/erp/bank-reconciliation') return 'Back to reconciliation';
   return 'Back';
 }
 
