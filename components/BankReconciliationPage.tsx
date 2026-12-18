@@ -58,21 +58,105 @@ const todayIso = () => new Intl.DateTimeFormat('en-CA', {
   day: '2-digit'
 }).format(new Date());
 
-const fyRange = () => {
+const fyStart = () => {
   const [year, month] = todayIso().split('-').map(Number);
   const startYear = month >= 4 ? year : year - 1;
-  return { from: `${startYear}-04-01`, to: `${startYear + 1}-03-31` };
+  return `${startYear}-04-01`;
+};
+
+/** Day typed in Recon Dt, with the month and year of the date the list is open till. */
+function reconDateFromDay(dayText: string, tillDate: string) {
+  const day = Number(dayText.replace(/\D/g, ''));
+  const [year, month] = tillDate.split('-').map(Number);
+  if (!year || !month || !Number.isInteger(day) || day < 1 || day > 31) return '';
+  const utc = new Date(Date.UTC(year, month - 1, day));
+  if (utc.getUTCFullYear() !== year || utc.getUTCMonth() !== month - 1) return '';
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+const ReconDayCell: React.FC<{
+  reconDate: string;
+  tillDate: string;
+  disabled: boolean;
+  onSave: (reconDate: string) => void;
+  onInvalid: (message: string) => void;
+}> = ({ reconDate, tillDate, disabled, onSave, onInvalid }) => {
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const [text, setText] = useState(reconDate ? reconDate.slice(8) : '');
+  const [followTill, setFollowTill] = useState(!reconDate);
+
+  useEffect(() => {
+    setText(reconDate ? reconDate.slice(8) : '');
+    setFollowTill(!reconDate);
+  }, [reconDate]);
+
+  const source = followTill || !reconDate ? tillDate : reconDate;
+  const month = source.slice(5, 7);
+  const year = source.slice(2, 4);
+
+  const move = (dir: 1 | -1) => {
+    const inputs = [...document.querySelectorAll<HTMLInputElement>('[data-recon-date]')];
+    const index = inputs.indexOf(inputRef.current as HTMLInputElement);
+    const target = inputs[index + dir];
+    if (!target) return;
+    target.focus();
+    target.select();
+  };
+
+  const applyDay = (digits: string, moveDir: 1 | -1 | 0) => {
+    if (!digits || (reconDate && !followTill)) {
+      if (moveDir) move(moveDir);
+      return;
+    }
+    const iso = reconDateFromDay(digits, tillDate);
+    if (!iso) {
+      onInvalid(`There is no ${Number(digits)} in ${tillDate.slice(5, 7)}/${tillDate.slice(2, 4)}.`);
+      return;
+    }
+    if (moveDir) move(moveDir);
+    if (iso !== reconDate) onSave(iso);
+  };
+
+  return (
+    <span className="inline-flex items-center gap-1">
+      <input
+        ref={inputRef}
+        data-recon-date
+        inputMode="numeric"
+        className="w-10 rounded-lg border border-amber-200 bg-amber-50 px-1 py-1 text-center text-sm font-semibold disabled:opacity-60"
+        value={text}
+        disabled={disabled}
+        onClick={event => event.stopPropagation()}
+        onFocus={event => event.currentTarget.select()}
+        onChange={event => {
+          const digits = event.target.value.replace(/\D/g, '').slice(0, 2);
+          setText(digits);
+          setFollowTill(true);
+        }}
+        onBlur={event => applyDay(event.currentTarget.value.replace(/\D/g, ''), 0)}
+        onKeyDown={event => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            applyDay(text, 1);
+          } else if (event.key === 'ArrowUp') {
+            event.preventDefault();
+            applyDay(text, -1);
+          }
+        }}
+      />
+      <span className="text-xs font-bold text-slate-500">/ {month} / {year}</span>
+    </span>
+  );
 };
 
 function readQuery() {
   const params = new URLSearchParams(window.location.search);
   const view = params.get('view');
   const side = params.get('side');
-  const fy = fyRange();
   return {
     bank: (params.get('bank') || '').trim(),
-    from: params.get('from') || fy.from,
-    to: params.get('to') || fy.to,
+    from: params.get('from') || fyStart(),
+    to: params.get('to') || todayIso(),
     view: (view === 'recon' || view === 'all' ? view : 'unrecon') as ListView,
     side: (side === 'receipt' || side === 'payment' ? side : 'all') as Side
   };
@@ -167,12 +251,6 @@ export const BankReconciliationPage: React.FC<Props> = ({ onBack, erpSession }) 
     window.location.href = row.editPath;
   };
 
-  const focusNextDate = (current: HTMLInputElement) => {
-    const inputs = [...document.querySelectorAll<HTMLInputElement>('[data-recon-date]')];
-    const index = inputs.indexOf(current);
-    inputs[index + 1]?.focus();
-  };
-
   const backToLedger = () => {
     if (!bank) {
       onBack();
@@ -208,7 +286,7 @@ export const BankReconciliationPage: React.FC<Props> = ({ onBack, erpSession }) 
                   </p>
                   <h1 className="text-2xl font-black text-gray-900">{statement?.bankName || bank}</h1>
                   <p className="mt-1 text-sm font-semibold text-gray-500">
-                    Type the statement date in Recon Dt. The voucher is matched and leaves the unmatched list.
+                    Type the day in Recon Dt. The month and year follow the To date. Enter opens the next voucher, Up the previous one.
                   </p>
                 </div>
                 <div className="rounded-2xl bg-indigo-50 px-4 py-3 text-right">
@@ -313,19 +391,12 @@ export const BankReconciliationPage: React.FC<Props> = ({ onBack, erpSession }) 
                         <td className="px-3 py-1.5 text-right tabular-nums">{row.payment ? money(row.payment) : ''}</td>
                         <td className="px-3 py-1.5 text-right tabular-nums">{running ? signed(row.balance) : ''}</td>
                         <td className="px-2 py-1" onClick={event => event.stopPropagation()}>
-                          <input
-                            data-recon-date
-                            type="date"
-                            className="w-[9.5rem] rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-sm font-semibold disabled:opacity-60"
-                            value={row.reconDate || ''}
+                          <ReconDayCell
+                            reconDate={row.reconDate}
+                            tillDate={toDate}
                             disabled={savingId === row.id}
-                            onChange={event => { void saveDate(row, event.target.value); }}
-                            onKeyDown={event => {
-                              if (event.key === 'Enter') {
-                                event.preventDefault();
-                                focusNextDate(event.currentTarget);
-                              }
-                            }}
+                            onSave={reconDate => { void saveDate(row, reconDate); }}
+                            onInvalid={setError}
                           />
                         </td>
                         <td className="px-3 py-1.5 whitespace-nowrap">{showDate(row.chequeDate)}</td>
