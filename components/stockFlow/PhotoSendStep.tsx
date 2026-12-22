@@ -10,7 +10,8 @@ import {
   currentFlowKind,
   flowDate,
   flowMoney,
-  flowQty
+  flowQty,
+  pieceWord
 } from '../../utils/stockFlowCost';
 import {
   Card,
@@ -149,7 +150,7 @@ const ReadyDesigns: React.FC<{ meta: StockFlowMeta | null; reloadMeta: () => voi
       {!rows && !error && <Loader2 className="mx-auto my-10 h-6 w-6 animate-spin text-teal-700" />}
       {rows && !shown.length && (
         <p className="py-10 text-center text-sm font-semibold text-slate-500">
-          {rows.length ? 'No design in this list.' : (currentFlowKind() === 'suit' ? 'No finished design yet. Save a stitching receipt (step 7) first.' : 'No finished saree yet. Save a job work receipt first.')}
+          {rows.length ? 'No design in this list.' : (pieceWord(currentFlowKind()) === 'suit' ? 'No finished design yet. Save a stitching receipt (step 7) first.' : 'No finished saree yet. Save a job work receipt first.')}
         </p>
       )}
       <div className="space-y-2">

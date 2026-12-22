@@ -142,15 +142,28 @@ const SAREE_TEXT: Partial<Record<FlowStep, Partial<StepInfo>>> = {
   packing: { description: 'Packing type and cost per pc, and the final cost of one saree.' }
 };
 
+const SUIT_MILL_TEXT: Partial<Record<FlowStep, Partial<StepInfo>>> = {
+  cutting: { description: 'Import a mill receipt: top, bottom and dupatta cut lines, the cutting charge, and the cost of one suit.' },
+  dyeing: { description: 'Import a cutting, add the dyeing charge on its dupattas, and see the suit cost so far.' }
+};
+
 export const FLOW_KIND_LABEL: Record<FlowKind, string> = {
-  suit: 'Suit',
+  suit: 'Suit · Resale',
+  'suit-mill': 'Suit · Mill',
   'saree-resale': 'Saree · Resale',
   'saree-mill': 'Saree · Mill'
 };
 
-/** Steps of one flow, numbered for that flow. A saree skips dupatta dyeing and stitching. */
+/**
+ * Steps of one flow, numbered for that flow. A saree skips dupatta dyeing and stitching.
+ * A mill flow starts with grey, mill and cutting in place of purchase and receipt.
+ */
 export function flowSteps(kind: FlowKind): StepInfo[] {
   if (kind === 'suit') return FLOW_STEPS;
+  if (kind === 'suit-mill') {
+    return [...MILL_STEPS, ...FLOW_STEPS.filter(item => item.key !== 'purchase' && item.key !== 'receipt')]
+      .map((item, index) => ({ ...item, ...SUIT_MILL_TEXT[item.key], no: index + 1 }));
+  }
   const later: FlowStep[] = ['job-work', 'job-receipt', 'photo-send', 'photo-receipt', 'packing'];
   const head = kind === 'saree-mill' ? MILL_STEPS : FLOW_STEPS.filter(item => item.key === 'purchase' || item.key === 'receipt');
   return [...head, ...FLOW_STEPS.filter(item => later.includes(item.key))]

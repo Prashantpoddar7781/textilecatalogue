@@ -20,6 +20,9 @@ import {
   purchaseTotals,
   receivedLineValue,
   round2,
+  FLOW_KINDS,
+  isMillKind,
+  isSuitKind,
   sectionsForKind
 } from '../utils/stockFlowCost.js';
 import { BOTTOM_LABEL } from '../utils/stockFlowState.js';
@@ -92,12 +95,13 @@ function cleanPhotos(value) {
 
 const photosOf = (row) => cleanPhotos(row?.photos);
 
-/** Which flow a list is for: suit, saree-resale or saree-mill. No filter when the query does not name one. */
-const FLOW_KIND_LIST = ['suit', 'saree-resale', 'saree-mill'];
-const kindFilter = (req) => (FLOW_KIND_LIST.includes(req.query?.kind) ? req.query.kind : null);
+/** Which flow a list is for: suit, suit-mill, saree-resale or saree-mill. No filter when the query does not name one. */
+const kindFilter = (req) => (FLOW_KINDS.includes(req.query?.kind) ? req.query.kind : null);
 const kindOf = (purchase) => purchase?.flowKind || 'suit';
-const isSaree = (purchase) => kindOf(purchase) !== 'suit';
+const isSaree = (purchase) => !isSuitKind(kindOf(purchase));
 const pieceWord = (purchase) => (isSaree(purchase) ? 'saree' : 'suit');
+/** A mill flow's challan and receipt are written by its cutting and changed only there. */
+const fromCutting = (purchase) => isMillKind(kindOf(purchase));
 
 function firstThumb(...rows) {
   for (const row of rows) {
@@ -464,7 +468,7 @@ async function buildPurchase(userId, body, existing) {
   if (!challanNo) throw new FlowError('Type the challan number.');
   if (!purchaseDate) throw new FlowError('Choose the challan date.');
   const flowKind = existing ? kindOf(existing) : (body.flowKind === 'saree-resale' ? 'saree-resale' : 'suit');
-  if (flowKind === 'saree-mill') throw new FlowError('This challan comes from a saree cutting. Change it on the cutting step.');
+  if (isMillKind(flowKind)) throw new FlowError('This challan comes from a cutting. Change it on the cutting step.');
   const lines = cleanPurchaseLines(body.lines, flowKind);
   if (!lines.length) {
     throw new FlowError(flowKind === 'suit'
@@ -611,7 +615,7 @@ router.delete('/purchases/:id', ...guard, handle(async (req, res) => {
   const userId = req.user.userId;
   const existing = await prisma.stockFlowPurchase.findFirst({ where: { id: req.params.id, userId }, select: { id: true, flowKind: true } });
   if (!existing) throw new FlowError('Fabric purchase not found.', 404);
-  if (existing.flowKind === 'saree-mill') throw new FlowError('This challan comes from a saree cutting. Delete that cutting instead.', 409);
+  if (fromCutting(existing)) throw new FlowError('This challan comes from a cutting. Delete that cutting instead.', 409);
   const receipts = await prisma.stockFlowReceipt.count({ where: { purchaseId: existing.id } });
   if (receipts) throw new FlowError('This challan already has a fabric receipt. Delete that receipt first.', 409);
   await prisma.stockFlowPurchase.delete({ where: { id: existing.id } });
@@ -625,7 +629,7 @@ async function buildReceipt(userId, body, existing) {
   if (!purchaseId) throw new FlowError('Import the fabric purchase challan first.');
   const purchase = await prisma.stockFlowPurchase.findFirst({ where: { id: purchaseId, userId } });
   if (!purchase) throw new FlowError('That fabric purchase challan was not found.', 404);
-  if (kindOf(purchase) === 'saree-mill') throw new FlowError('This receipt comes from a saree cutting. Change it on the cutting step.');
+  if (fromCutting(purchase)) throw new FlowError('This receipt comes from a cutting. Change it on the cutting step.');
   const receiptDate = dateOnly(body.receiptDate);
   if (!receiptDate) throw new FlowError('Choose the receipt date.');
 
@@ -773,7 +777,7 @@ router.delete('/receipts/:id', ...guard, handle(async (req, res) => {
     select: { id: true, purchase: { select: { flowKind: true } } }
   });
   if (!existing) throw new FlowError('Fabric receipt not found.', 404);
-  if (existing.purchase?.flowKind === 'saree-mill') throw new FlowError('This receipt comes from a saree cutting. Delete that cutting instead.', 409);
+  if (fromCutting(existing.purchase)) throw new FlowError('This receipt comes from a cutting. Delete that cutting instead.', 409);
   const [dyeings, jobs] = await Promise.all([
     prisma.stockFlowDyeing.count({ where: { receiptId: existing.id } }),
     prisma.stockFlowJobWork.count({ where: { receiptId: existing.id } })

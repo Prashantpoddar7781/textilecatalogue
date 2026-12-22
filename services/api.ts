@@ -2832,18 +2832,18 @@ export const stockFlowApi = {
   report: <T,>(key: string) => request<T>(ofFlow(`/stock-flow/reports/${key}`)),
 
   greyPurchases: (pendingOnly = false) =>
-    request<{ rows: FlowGreyPurchaseRow[] }>(`/stock-flow/grey-purchases${pendingOnly ? '?pending=1' : ''}`),
+    request<{ rows: FlowGreyPurchaseRow[] }>(ofFlow(`/stock-flow/grey-purchases${pendingOnly ? '?pending=1' : ''}`)),
   greyPurchase: (id: string, millReceiptId?: string) =>
     request<{ grey: FlowGreyPurchase }>(`/stock-flow/grey-purchases/${id}${millReceiptId ? `?millReceiptId=${encodeURIComponent(millReceiptId)}` : ''}`),
   saveGreyPurchase: (id: string | null, body: Record<string, unknown>) =>
     request<{ grey: { id: string; greyNo: number } }>(id ? `/stock-flow/grey-purchases/${id}` : '/stock-flow/grey-purchases', {
       method: id ? 'PUT' : 'POST',
-      body: json(body)
+      body: json({ flowKind: currentFlowKind(), ...body })
     }),
   deleteGreyPurchase: (id: string) => request<{ success: boolean }>(`/stock-flow/grey-purchases/${id}`, { method: 'DELETE' }),
 
   millReceipts: (forCutting = false) =>
-    request<{ rows: FlowMillReceiptRow[] }>(`/stock-flow/mill-receipts${forCutting ? '?forCutting=1' : ''}`),
+    request<{ rows: FlowMillReceiptRow[] }>(ofFlow(`/stock-flow/mill-receipts${forCutting ? '?forCutting=1' : ''}`)),
   millReceipt: (id: string, cuttingId?: string) =>
     request<{ mill: FlowMillReceipt }>(`/stock-flow/mill-receipts/${id}${cuttingId ? `?cuttingId=${encodeURIComponent(cuttingId)}` : ''}`),
   saveMillReceipt: (id: string | null, body: Record<string, unknown>) =>
@@ -2853,7 +2853,7 @@ export const stockFlowApi = {
     }),
   deleteMillReceipt: (id: string) => request<{ success: boolean }>(`/stock-flow/mill-receipts/${id}`, { method: 'DELETE' }),
 
-  cuttings: () => request<{ rows: FlowCuttingRow[] }>('/stock-flow/cuttings'),
+  cuttings: () => request<{ rows: FlowCuttingRow[] }>(ofFlow('/stock-flow/cuttings')),
   cutting: (id: string) => request<{ cutting: FlowCutting }>(`/stock-flow/cuttings/${id}`),
   saveCutting: (id: string | null, body: Record<string, unknown>) =>
     request<{ cutting: { id: string; cuttingNo: number } }>(id ? `/stock-flow/cuttings/${id}` : '/stock-flow/cuttings', {

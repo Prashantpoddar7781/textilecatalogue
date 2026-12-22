@@ -8,6 +8,7 @@ import {
   Factory,
   Image,
   Layers,
+  Loader2,
   Package,
   PackageCheck,
   Ruler,
@@ -31,6 +32,9 @@ import {
   FlowStitchReceiptRow,
   ReadyUnit,
   currentFlowKind,
+  FLOW_KINDS,
+  isMillKind,
+  isSuitKind,
   saveFlowKind
 } from '../../utils/stockFlowCost';
 import { DupattaDyeingStep } from './DupattaDyeingStep';
@@ -45,7 +49,7 @@ import { CuttingStep, GreyPurchaseStep, MillReceiptStep } from './SareeMillSteps
 import { StitchingStep } from './StitchingStep';
 import { StitchReceiptStep } from './StitchReceiptStep';
 import { FlowReports, reportTitle } from './StockFlowReports';
-import { Card, FLOW_KIND_LABEL, FlowShell, FlowStep, flowSteps, inputClass, labelClass } from './StockFlowUi';
+import { Card, FLOW_KIND_LABEL, FlowShell, FlowStep, flowBase, flowSteps, inputClass, labelClass } from './StockFlowUi';
 
 const ICONS: Record<FlowStep, React.ComponentType<{ className?: string }>> = {
   purchase: ShoppingBag,
@@ -98,7 +102,9 @@ export const StockFlowApp: React.FC<Props> = ({ base, step, reportKey = null, is
 
   return (
     <FlowShell base={base} step={step || undefined} kind={kind} title={title} isErp={isErp} erpSession={erpSession} onBack={onBack}>
-      {outside ? (
+      {outside && isMillKind(kind) && (step === 'purchase' || step === 'receipt') ? (
+        <OpenCutting step={step} />
+      ) : outside ? (
         <OutsideStep step={step} kind={kind} onChoose={chooseKind} />
       ) : (
         <>
@@ -123,15 +129,45 @@ export const StockFlowApp: React.FC<Props> = ({ base, step, reportKey = null, is
   );
 };
 
-/** A step link opened while another flow is chosen, e.g. stitching while saree is chosen. */
-const OutsideStep: React.FC<{ step: FlowStep; kind: FlowKind; onChoose: (kind: FlowKind) => void }> = ({ step, kind, onChoose }) => {
-  const home = (['suit', 'saree-resale', 'saree-mill'] as FlowKind[]).find(item => flowSteps(item).some(row => row.key === step)) || 'suit';
-  const info = flowSteps(home).find(row => row.key === step);
+/** In a mill flow the challan and receipt belong to a cutting, so their links open that cutting. */
+const OpenCutting: React.FC<{ step: 'purchase' | 'receipt' }> = ({ step }) => {
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get('edit') || params.get('purchase');
+    stockFlowApi.cuttings()
+      .then(({ rows }) => {
+        const cutting = rows.find(row => (step === 'purchase' ? row.purchaseId : row.receiptId) === id);
+        if (cutting) window.location.replace(`${flowBase()}/cutting?edit=${cutting.id}`);
+        else setMissing(true);
+      })
+      .catch(() => setMissing(true));
+  }, [step]);
+  if (!missing) return <Loader2 className="mx-auto my-16 h-7 w-7 animate-spin text-teal-700" />;
   return (
     <Card>
       <p className="text-sm font-bold text-slate-700">
-        {info?.title || 'This step'} is not part of the {FLOW_KIND_LABEL[kind]} flow
-        {kind !== 'suit' && (step === 'stitching' || step === 'stitch-receipt' || step === 'dyeing') ? '. A saree has no dupatta dyeing or stitching.' : '.'}
+        In a mill flow the {step === 'purchase' ? 'challan' : 'receipt'} is written by a cutting, and that cutting was not found.
+      </p>
+      <a href={`${flowBase()}/cutting`} className="mt-3 inline-block rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-black text-white">Open cuttings</a>
+    </Card>
+  );
+};
+
+/** A step link opened while another flow is chosen, e.g. stitching while saree is chosen. */
+const OutsideStep: React.FC<{ step: FlowStep; kind: FlowKind; onChoose: (kind: FlowKind) => void }> = ({ step, kind, onChoose }) => {
+  const home = FLOW_KINDS.find(item => isSuitKind(item) === isSuitKind(kind) && flowSteps(item).some(row => row.key === step))
+    || FLOW_KINDS.find(item => flowSteps(item).some(row => row.key === step)) || 'suit';
+  const info = flowSteps(home).find(row => row.key === step);
+  const note = !isSuitKind(kind) && (step === 'stitching' || step === 'stitch-receipt' || step === 'dyeing')
+    ? '. A saree has no dupatta dyeing or stitching.'
+    : isMillKind(kind) && (step === 'purchase' || step === 'receipt')
+      ? '. In a mill flow the cutting writes its own challan and receipt.'
+      : '.';
+  return (
+    <Card>
+      <p className="text-sm font-bold text-slate-700">
+        {info?.title || 'This step'} is not part of the {FLOW_KIND_LABEL[kind]} flow{note}
       </p>
       <button
         type="button"
@@ -144,14 +180,16 @@ const OutsideStep: React.FC<{ step: FlowStep; kind: FlowKind; onChoose: (kind: F
   );
 };
 
-/** Suit or saree, and for a saree, resale or mill. */
+/** Suit or saree, then resale or mill for either. */
 const FlowKindPicker: React.FC<{ kind: FlowKind; onChoose: (kind: FlowKind) => void; onAskSaree: () => void }> = ({
   kind,
   onChoose,
   onAskSaree
 }) => {
-  const [product, setProduct] = useState<'suit' | 'saree'>(kind === 'suit' ? 'suit' : 'saree');
-  const sareeType = kind === 'suit' ? '' : kind;
+  const [product, setProduct] = useState<'suit' | 'saree'>(isSuitKind(kind) ? 'suit' : 'saree');
+  const type = (product === 'suit') === isSuitKind(kind) ? kind : '';
+  const resale: FlowKind = product === 'suit' ? 'suit' : 'saree-resale';
+  const mill: FlowKind = product === 'suit' ? 'suit-mill' : 'saree-mill';
   return (
     <Card title="Which flow?">
       <div className="grid grid-cols-2 gap-3">
@@ -163,31 +201,30 @@ const FlowKindPicker: React.FC<{ kind: FlowKind; onChoose: (kind: FlowKind) => v
             onChange={event => {
               const next = event.target.value as 'suit' | 'saree';
               setProduct(next);
-              if (next === 'suit') onChoose('suit');
-              else if (kind === 'suit') onAskSaree();
+              if ((next === 'suit') !== isSuitKind(kind)) onAskSaree();
             }}
           >
             <option value="suit">Suit</option>
             <option value="saree">Saree</option>
           </select>
         </label>
-        {product === 'saree' && (
-          <label className="block">
-            <span className={labelClass}>Saree</span>
-            <select
-              className={`${inputClass} ${sareeType ? '' : 'border-amber-400 ring-2 ring-amber-100'}`}
-              value={sareeType}
-              onChange={event => event.target.value && onChoose(event.target.value as FlowKind)}
-            >
-              <option value="">Resale or mill?</option>
-              <option value="saree-resale">Resale</option>
-              <option value="saree-mill">Mill</option>
-            </select>
-          </label>
-        )}
+        <label className="block">
+          <span className={labelClass}>{product === 'suit' ? 'Suit' : 'Saree'}</span>
+          <select
+            className={`${inputClass} ${type ? '' : 'border-amber-400 ring-2 ring-amber-100'}`}
+            value={type}
+            onChange={event => event.target.value && onChoose(event.target.value as FlowKind)}
+          >
+            <option value="">Resale or mill?</option>
+            <option value={resale}>Resale</option>
+            <option value={mill}>Mill</option>
+          </select>
+        </label>
       </div>
-      {product === 'saree' && !sareeType && (
-        <p className="mt-2 text-xs font-bold text-amber-700">Choose resale (buy sarees ready) or mill (grey, mill, cutting).</p>
+      {!type && (
+        <p className="mt-2 text-xs font-bold text-amber-700">
+          Choose resale (buy {product === 'suit' ? 'fabric' : 'sarees'} ready) or mill (grey, mill, cutting).
+        </p>
       )}
     </Card>
   );
@@ -219,8 +256,8 @@ const FlowHub: React.FC<{ base: string; kind: FlowKind; onChoose: (kind: FlowKin
   useEffect(() => {
     let live = true;
     setPending({});
-    const suit = kind === 'suit';
-    const mill = kind === 'saree-mill';
+    const suit = isSuitKind(kind);
+    const mill = isMillKind(kind);
     Promise.all([
       stockFlowApi.purchases(true).catch(() => ({ rows: [] as FlowPurchaseRow[] })),
       suit ? stockFlowApi.receipts('forDyeing').catch(() => ({ rows: [] as FlowReceiptRow[] })) : Promise.resolve({ rows: [] as FlowReceiptRow[] }),
@@ -255,7 +292,7 @@ const FlowHub: React.FC<{ base: string; kind: FlowKind; onChoose: (kind: FlowKin
           notExported ? `${plural(notExported, 'ready design')} not in catalogue` : ''
         ].filter(Boolean).join(' · '),
         receipt: purchases.rows.length ? `${purchases.rows.length} challan to receive` : '',
-        dyeing: forDyeing.rows.length ? `${forDyeing.rows.length} receipt with dupatta to dye` : '',
+        dyeing: forDyeing.rows.length ? `${forDyeing.rows.length} ${mill ? 'cutting' : 'receipt'} with dupatta to dye` : '',
         'job-work': [
           forJob.rows.length ? `${forJob.rows.length} ${mill ? 'cutting' : 'receipt'} with ${word} to give` : '',
           noProgram ? `${noProgram} ${word} without program` : ''
@@ -294,6 +331,8 @@ const FlowHub: React.FC<{ base: string; kind: FlowKind; onChoose: (kind: FlowKin
           <p className="text-xs font-semibold text-slate-600">
             {kind === 'suit'
               ? 'Suit stock at every stage: fabric, dyeing, khatawala, stitching, photo, packing and pending bottom.'
+              : kind === 'suit-mill'
+                ? 'Suit (mill) stock at every stage: dyeing, khatawala, stitching, photo, packing and pending bottom.'
               : kind === 'saree-mill'
                 ? 'Saree (mill) stock at every stage: khatawala, photo and packing.'
                 : 'Saree (resale) stock at every stage: fabric, khatawala, photo and packing.'}

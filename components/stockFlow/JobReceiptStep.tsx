@@ -10,7 +10,8 @@ import {
   currentFlowKind,
   flowDate,
   flowMoney,
-  flowQty
+  flowQty,
+  pieceWord
 } from '../../utils/stockFlowCost';
 import {
   Card,
@@ -268,7 +269,7 @@ const JobReceiptForm: React.FC<{
         </div>
       </Card>
 
-      <CostCard summary={source.summary} title={`${currentFlowKind() === 'suit' ? 'Suit' : 'Saree'} cost before job work`} />
+      <CostCard summary={source.summary} title={`${pieceWord(currentFlowKind()) === 'suit' ? 'Suit' : 'Saree'} cost before job work`} />
 
       {computed.lines.map(line => (
         <Card

@@ -16,6 +16,7 @@ import {
   lineMtrs,
   newFlowId,
   perPiece,
+  isMillKind,
   pieceWord,
   purchaseTotals,
   sectionsForKind
@@ -274,7 +275,7 @@ const PurchaseForm: React.FC<{ editId: string | null; meta: StockFlowMeta | null
   const { totals } = computed;
   const kind = saved?.flowKind || currentFlowKind();
   const word = pieceWord(kind);
-  const linked = kind === 'saree-mill';
+  const linked = isMillKind(kind);
   const halfGst = Math.round((totals.gstAmount / 2) * 100) / 100;
   const halfRate = toNum(draft.gstPercent) / 2;
 
@@ -320,7 +321,7 @@ const PurchaseForm: React.FC<{ editId: string | null; meta: StockFlowMeta | null
         </div>
       </Card>
 
-      {linked && <Notice error="This challan is written by a saree cutting. Change it on the cutting step." />}
+      {linked && <Notice error="This challan is written by a cutting. Change it on the cutting step." />}
 
       {sectionsForKind(kind).map(section => {
         const lines = computed.lines.filter(line => line.section === section.key);

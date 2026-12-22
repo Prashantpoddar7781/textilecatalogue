@@ -25,7 +25,11 @@ export const MILL_SECTIONS = [
 
 export const ALL_SECTIONS = [...FLOW_SECTIONS, ...SAREE_SECTIONS, ...MILL_SECTIONS];
 
-export const FLOW_KINDS = ['suit', 'saree-resale', 'saree-mill'];
+/** suit is suit resale (the first flow, so its stored name stays). */
+export const FLOW_KINDS = ['suit', 'suit-mill', 'saree-resale', 'saree-mill'];
+export const MILL_KINDS = ['saree-mill', 'suit-mill'];
+export const isSuitKind = (kind) => (kind || 'suit') === 'suit' || kind === 'suit-mill';
+export const isMillKind = (kind) => MILL_KINDS.includes(kind);
 
 export const sectionsForKind = (kind) => (kind === 'saree-resale' ? SAREE_SECTIONS : kind === 'saree-mill' ? MILL_SECTIONS : FLOW_SECTIONS);
 
@@ -226,6 +230,23 @@ export function cuttingCost({ millMtrsReceived, millGreyCost, millProcessCost, m
   const cuttingAmount = round2((Number(totalSarees) || 0) * (Number(chargePerSaree) || 0));
   const totalCost = round2(greyCost + processCost + cuttingAmount);
   return { greyCost, processCost, cuttingAmount, totalCost, costPerSaree: perPiece(totalCost, totalSarees) };
+}
+
+/**
+ * Suit mill cutting: top, bottom and dupatta lines cut from one mill receipt.
+ * Metres used are the lines' metres; the mill's grey and process cost come along on those metres.
+ */
+export function suitCuttingCost({ millMtrsReceived, millGreyCost, millProcessCost, lines, suitPcs, chargePerSuit }) {
+  const mtrsUsed = round2((lines || []).reduce((total, line) => total + (Number(line.mtrs) || 0), 0));
+  const cost = cuttingCost({
+    millMtrsReceived,
+    millGreyCost,
+    millProcessCost,
+    mtrsUsed,
+    totalSarees: suitPcs,
+    chargePerSaree: chargePerSuit
+  });
+  return { mtrsUsed, ...cost };
 }
 
 export const PACKING_TYPES = ['NAKED', 'FOAM', 'ZIPPER', 'PAPER'];

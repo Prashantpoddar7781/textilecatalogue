@@ -116,6 +116,8 @@ model StockFlowGreyPurchase {
   userId       String
   user         User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
   greyNo       Int
+  /// saree-mill | suit-mill. Its mill receipts and cuttings are the same flow.
+  flowKind     String                 @default("saree-mill")
   purchaseDate DateTime
   weaverName   String
   quality      String?
@@ -181,6 +183,8 @@ model StockFlowCutting {
   cuttingAmount Float                @default(0)
   totalCost     Float                @default(0)
   costPerSaree  Float                @default(0)
+  /// Suit mill: top, bottom and dupatta cut lines (section, part, pcs, cut, mtrs).
+  lines         Json?
   remark        String?
   photos        Json?
   purchaseId    String?              @unique

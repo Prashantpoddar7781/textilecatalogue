@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, Loader2 } from 'lucide-react';
+import { Download, Loader2, Plus, Trash2 } from 'lucide-react';
 import { StockFlowMeta, stockFlowApi } from '../../services/api';
 import {
   FlowCutting,
@@ -9,13 +9,21 @@ import {
   FlowMillReceipt,
   FlowMillReceiptRow,
   FlowPhoto,
+  FlowSection,
+  FLOW_SECTIONS,
+  currentFlowKind,
   cutFromSarees,
   cuttingCost,
+  defaultSuitPcs,
   flowDate,
   flowMoney,
   flowQty,
+  lineMtrs,
   millReceiptCost,
-  sareesFromCut
+  newFlowId,
+  pieceWord,
+  sareesFromCut,
+  suitCuttingCost
 } from '../../utils/stockFlowCost';
 import {
   Card,
@@ -460,7 +468,7 @@ const MillForm: React.FC<{
       {saved && saved.cuttings.length > 0 && (
         <Card>
           <p className="text-xs font-semibold text-slate-600">
-            Cutting {saved.cuttings.map(row => `${row.cuttingNo} (${flowQty(row.mtrsUsed)} m, ${flowQty(row.totalSarees)} sarees)`).join(', ')}
+            Cutting {saved.cuttings.map(row => `${row.cuttingNo} (${flowQty(row.mtrsUsed)} m, ${flowQty(row.totalSarees)} ${pieceWord(grey.flowKind)}s)`).join(', ')}
             {' · '}{flowQty(saved.pendingMtrs)} m not cut
           </p>
         </Card>
@@ -477,8 +485,9 @@ export const CuttingStep: React.FC<StepProps> = ({ meta, reloadMeta }) => {
   const { params, go } = useFlowQuery();
   const editId = params.get('edit');
   if (editId || params.get('new') === '1') {
+    const Form = currentFlowKind() === 'suit-mill' ? SuitCuttingForm : CuttingForm;
     return (
-      <CuttingForm
+      <Form
         key={editId || `new-${params.get('mill') || ''}`}
         editId={editId}
         startMillId={params.get('mill')}
@@ -511,10 +520,13 @@ const CuttingList: React.FC<{ onOpen: (id: string) => void; onNew: () => void }>
             key={row.id}
             thumb={row.thumb}
             title={`Cutting ${row.cuttingNo} · ${row.weaverName}`}
-            subtitle={`${flowDate(row.cuttingDate)} · mill ${row.millNo}${row.millName ? ` (${row.millName})` : ''} · ${flowQty(row.mtrsUsed)} m · cut ${flowQty(row.cutPerSaree)}`}
+            subtitle={`${flowDate(row.cuttingDate)} · mill ${row.millNo}${row.millName ? ` (${row.millName})` : ''} · ${flowQty(row.mtrsUsed)} m · ${
+              row.flowKind === 'suit-mill'
+                ? row.cutLines.map(line => `${line.part} ${flowQty(line.pcs)}×${flowQty(line.cut)}`).join(', ')
+                : `cut ${flowQty(row.cutPerSaree)}`}`}
             stats={[
-              { label: 'Sarees', value: flowQty(row.totalSarees) },
-              { label: 'Per saree', value: flowMoney(row.costPerSaree), tone: 'teal' },
+              { label: row.flowKind === 'suit-mill' ? 'Suits' : 'Sarees', value: flowQty(row.totalSarees) },
+              { label: row.flowKind === 'suit-mill' ? 'Per suit' : 'Per saree', value: flowMoney(row.costPerSaree), tone: 'teal' },
               ...(row.jobAvailablePcs > 0 ? [{ label: 'To job work', value: flowQty(row.jobAvailablePcs), tone: 'amber' as const }] : [])
             ]}
             onOpen={() => onOpen(row.id)}
@@ -743,6 +755,315 @@ const CuttingForm: React.FC<{
           </p>
           {saved.receiptId && saved.jobAllottedPcs < saved.totalSarees && (
             <a href={`${flowBase()}/job-work?new=1`} className="mt-1 inline-block text-xs font-black text-teal-700 underline">Give for job work</a>
+          )}
+        </Card>
+      )}
+      <SaveBar saving={saving} deleting={deleting} label={editId ? 'Update cutting' : 'Save cutting'} onSave={save} onDelete={editId ? remove : undefined} />
+      {picker}
+    </>
+  );
+};
+
+// ---------- suit mill step 3: cutting into top, bottom and dupatta ----------
+
+type CutLineDraft = { id: string; section: FlowSection; part: string; pcs: string; cut: string };
+
+const SuitCuttingForm: React.FC<{
+  editId: string | null;
+  startMillId: string | null;
+  meta: StockFlowMeta | null;
+  onDone: () => void;
+}> = ({ editId, startMillId, meta, onDone }) => {
+  const [saved, setSaved] = useState<FlowCutting | null>(null);
+  const [mill, setMill] = useState<FlowMillReceipt | null>(null);
+  const [cuttingDate, setCuttingDate] = useState(todayIso());
+  const [cutterName, setCutterName] = useState('');
+  const [lines, setLines] = useState<CutLineDraft[]>([]);
+  const [suitPcs, setSuitPcs] = useState('');
+  const [suitTyped, setSuitTyped] = useState(false);
+  const [chargePerSuit, setChargePerSuit] = useState('');
+  const [remark, setRemark] = useState('');
+  const [photos, setPhotos] = useState<FlowPhoto[]>([]);
+  const [loading, setLoading] = useState(Boolean(editId || startMillId));
+  const [pickRows, setPickRows] = useState<FlowMillReceiptRow[] | null>(null);
+  const [picking, setPicking] = useState(false);
+  const { saving, deleting, error, setError, run } = useSaveDelete(onDone);
+
+  const importMill = async (millId: string) => {
+    setPicking(false);
+    setLoading(true);
+    setError('');
+    try {
+      const res = await stockFlowApi.millReceipt(millId);
+      setMill(res.mill);
+      setLines(prev => (prev.length ? prev : FLOW_SECTIONS.map(section => ({
+        id: newFlowId(), section: section.key, part: section.parts[0], pcs: '', cut: ''
+      }))));
+    } catch (err: any) {
+      setError(err.message || 'Could not load that mill receipt.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (editId) {
+      stockFlowApi.cutting(editId)
+        .then(({ cutting }) => {
+          setSaved(cutting);
+          setMill(cutting.mill);
+          setCuttingDate(cutting.cuttingDate);
+          setCutterName(cutting.cutterName || '');
+          setLines(cutting.lines.map(line => ({
+            id: line.id, section: line.section, part: line.part, pcs: numText(line.pcs), cut: numText(line.cut)
+          })));
+          const auto = defaultSuitPcs(cutting.lines);
+          setSuitTyped(Math.floor(auto) !== cutting.totalSarees);
+          setSuitPcs(numText(cutting.totalSarees));
+          setChargePerSuit(numText(cutting.chargePerSaree));
+          setRemark(cutting.remark || '');
+          setPhotos(cutting.photos || []);
+        })
+        .catch(err => setError(err.message))
+        .finally(() => setLoading(false));
+    } else if (startMillId) {
+      void importMill(startMillId);
+    }
+  }, [editId, startMillId]);
+
+  const openPicker = () => {
+    setPicking(true);
+    setPickRows(null);
+    stockFlowApi.millReceipts(true).then(res => setPickRows(res.rows)).catch(err => { setError(err.message); setPicking(false); });
+  };
+
+  const setLine = (id: string, patch: Partial<CutLineDraft>) =>
+    setLines(prev => prev.map(line => (line.id === id ? { ...line, ...patch } : line)));
+  const addLine = (section: FlowSection, part: string) =>
+    setLines(prev => {
+      const template = [...prev].reverse().find(line => line.section === section) || prev[prev.length - 1];
+      return [...prev, { id: newFlowId(), section, part, pcs: template?.pcs || '', cut: '' }];
+    });
+
+  const computed = useMemo(() => {
+    if (!mill) return null;
+    const rows = lines.map(line => {
+      const pcs = toNum(line.pcs);
+      return { ...line, pcsN: pcs, mtrs: lineMtrs(pcs, toNum(line.cut)) };
+    });
+    const filled = rows.filter(row => row.pcsN > 0 && toNum(row.cut) > 0);
+    const autoPcs = Math.floor(defaultSuitPcs(filled.map(row => ({ pcs: row.pcsN }))));
+    const suits = suitTyped && suitPcs !== '' ? Math.floor(toNum(suitPcs)) : autoPcs;
+    const cost = suitCuttingCost({
+      millMtrsReceived: mill.mtrsReceived,
+      millGreyCost: mill.greyCost,
+      millProcessCost: mill.processCost,
+      lines: filled,
+      suitPcs: suits,
+      chargePerSuit: toNum(chargePerSuit)
+    });
+    const fabric = cost.greyCost + cost.processCost;
+    const sectionCost = FLOW_SECTIONS.map(section => {
+      const mtrs = filled.filter(row => row.section === section.key).reduce((acc, row) => acc + row.mtrs, 0);
+      return { ...section, mtrs, amount: cost.mtrsUsed > 0 ? Math.round(fabric * mtrs / cost.mtrsUsed * 100) / 100 : 0 };
+    });
+    return { rows, filled, autoPcs, suits, cost, sectionCost };
+  }, [mill, lines, suitPcs, suitTyped, chargePerSuit]);
+
+  if (loading) return <Loading />;
+
+  const picker = picking && (
+    <PickerSheet
+      title="Import mill receipt (step 2)"
+      loading={!pickRows}
+      empty="No mill receipt with metres still to cut."
+      rows={(pickRows || []).map(row => ({
+        id: row.id,
+        title: `Mill ${row.millNo} · ${row.weaverName}`,
+        subtitle: `${flowDate(row.receiptDate)}${row.millName ? ` · ${row.millName}` : ''} · ${flowQty(row.mtrsReceived)} m · ${flowMoney(row.costPerMtr)} per m`,
+        badge: `${flowQty(row.pendingMtrs)} m to cut`,
+        thumb: row.thumb,
+        search: `${row.millNo} ${row.greyNo} ${row.weaverName} ${row.millName || ''}`
+      }))}
+      onPick={id => { void importMill(id); }}
+      onClose={() => setPicking(false)}
+    />
+  );
+
+  if (!mill || !computed) {
+    return (
+      <>
+        <Notice error={error} />
+        <ImportCard
+          text="Pick the mill receipt whose fabric is cut into top, bottom and dupatta. Metres and the cost so far come in."
+          label="Import step 2 (mill receipt)"
+          onClick={openPicker}
+        />
+        {picker}
+      </>
+    );
+  }
+
+  const { cost } = computed;
+  const over = cost.mtrsUsed > mill.pendingMtrs + 0.001;
+  const dyed = saved?.dyedByLine || {};
+  const save = () => run('save', () => stockFlowApi.saveCutting(editId, {
+    millReceiptId: mill.id,
+    cuttingDate,
+    cutterName,
+    lines: computed.filled.map(row => ({ id: row.id, section: row.section, part: row.part, pcs: row.pcsN, cut: toNum(row.cut) })),
+    totalSarees: computed.suits,
+    chargePerSaree: toNum(chargePerSuit),
+    remark,
+    photos
+  }));
+  const remove = () => {
+    if (!editId || !saved || !window.confirm(`Delete cutting ${saved.cuttingNo}?`)) return;
+    void run('delete', () => stockFlowApi.deleteCutting(editId));
+  };
+
+  return (
+    <>
+      <Notice error={error} />
+      <Card
+        title={saved ? `Cutting ${saved.cuttingNo}` : `Cutting ${meta?.nextCuttingNo || ''}`}
+        right={!editId && <button type="button" onClick={openPicker} className="text-xs font-black text-teal-700 underline">Change mill receipt</button>}
+      >
+        <div className="mb-3 rounded-xl bg-teal-50 p-3 text-sm">
+          <p className="font-black text-teal-900">Mill {mill.millNo} · {mill.grey.weaverName}{mill.millName ? ` · ${mill.millName}` : ''}</p>
+          <p className="text-xs font-semibold text-teal-800">
+            {flowDate(mill.receiptDate)} · grey {mill.grey.greyNo} · {flowQty(mill.mtrsSent)} m sent · {flowQty(mill.mtrsReceived)} m received ({flowQty(mill.shortagePercent)}% short)
+          </p>
+          <p className="text-xs font-semibold text-teal-800">
+            Cost yet {flowMoney(mill.totalCost)} · {flowMoney(mill.costPerMtr)} per m · {flowQty(mill.pendingMtrs)} m left to cut
+          </p>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Cutting date">
+            <input type="date" className={inputClass} value={cuttingDate} onChange={event => setCuttingDate(event.target.value)} />
+          </Field>
+          <Field label="Cutting by">
+            <input className={inputClass} list="flow-cutters" value={cutterName} onChange={event => setCutterName(event.target.value)} placeholder="Optional" />
+          </Field>
+        </div>
+        <NameList id="flow-cutters" names={meta?.cutters || []} />
+        <div className="mt-3 space-y-3">
+          <CarriedPhotos groups={[
+            { from: 'Grey purchase', photos: mill.grey.photos },
+            { from: 'Mill receipt', photos: mill.photos }
+          ]} />
+          <PhotoPicker photos={photos} onChange={setPhotos} label="Cut fabric photo" />
+        </div>
+      </Card>
+
+      {FLOW_SECTIONS.map(section => {
+        const rows = computed.rows.filter(row => row.section === section.key);
+        return (
+          <Card
+            key={section.key}
+            title={section.label}
+            right={rows.length ? <span className="text-xs font-bold text-slate-500">{flowQty(rows.reduce((a, r) => a + r.mtrs, 0))} m</span> : null}
+          >
+            <div className="space-y-2.5">
+              {rows.map(row => (
+                <div key={row.id} className="rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+                  <div className="mb-2 flex items-center gap-2">
+                    <select
+                      className="flex-1 rounded-lg border border-slate-200 bg-white px-2 py-2 text-sm font-black text-slate-800"
+                      value={row.part}
+                      onChange={event => setLine(row.id, { part: event.target.value })}
+                    >
+                      {section.parts.map(part => <option key={part} value={part}>{part}</option>)}
+                    </select>
+                    {dyed[row.id] > 0 && (
+                      <span className="rounded-full bg-emerald-50 px-2 py-1 text-[11px] font-black text-emerald-700">
+                        {flowQty(dyed[row.id])} sent for dyeing
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={dyed[row.id] > 0}
+                      onClick={() => setLines(prev => prev.filter(line => line.id !== row.id))}
+                      className="rounded-lg p-2 text-rose-600 disabled:text-slate-300"
+                      aria-label="Remove line"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <Field label="Pcs"><NumInput value={row.pcs} onChange={value => setLine(row.id, { pcs: value })} /></Field>
+                    <Field label="Cut"><NumInput value={row.cut} onChange={value => setLine(row.id, { cut: value })} /></Field>
+                    <ReadValue label="Mtrs" value={flowQty(row.mtrs)} />
+                  </div>
+                </div>
+              ))}
+              <div className="flex flex-wrap gap-2">
+                {section.parts.map(part => (
+                  <button
+                    key={part}
+                    type="button"
+                    onClick={() => addLine(section.key, part)}
+                    className="flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-black text-teal-800 active:bg-teal-100"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> {part}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </Card>
+        );
+      })}
+
+      <Card title="Metres cut">
+        <div className="grid grid-cols-2 gap-3">
+          <ReadValue label={`Mtrs cut · ${flowQty(mill.pendingMtrs)} left`} value={flowQty(cost.mtrsUsed)} strong />
+          <Field label={`Suits${suitTyped ? '' : ' (largest pcs)'}`}>
+            <NumInput
+              value={suitTyped ? suitPcs : numText(computed.autoPcs)}
+              onChange={value => { setSuitPcs(value.replace(/\..*$/, '')); setSuitTyped(value !== ''); }}
+            />
+          </Field>
+        </div>
+        {over && <p className="mt-1 text-xs font-bold text-rose-700">More than the {flowQty(mill.pendingMtrs)} m left on mill receipt {mill.millNo}.</p>}
+        <p className="mt-2 text-[11px] font-semibold text-slate-500">Mtrs = pcs × cut on each line. Suits default to the largest pcs on a line.</p>
+      </Card>
+
+      <Card title="Cost of one suit">
+        <div className="mb-2 grid grid-cols-2 gap-3">
+          <Field label="Cutting charge per suit"><NumInput value={chargePerSuit} onChange={setChargePerSuit} /></Field>
+          <ReadValue label="Cutting charge" value={flowMoney(cost.cuttingAmount)} />
+        </div>
+        <div className="divide-y divide-slate-100 text-sm">
+          {computed.sectionCost.filter(section => section.mtrs > 0).map(section => (
+            <Row key={section.key} label={`${section.label.replace(' cut', '')} · ${flowQty(section.mtrs)} m`} value={flowMoney(section.amount)} />
+          ))}
+          <Row label="Grey in it" value={flowMoney(cost.greyCost)} />
+          <Row label="Printing / dyeing in it" value={flowMoney(cost.processCost)} />
+          <Row label="Cutting" value={flowMoney(cost.cuttingAmount)} />
+          <Row label="Total cost yet" value={flowMoney(cost.totalCost)} />
+          <Row label={`Per suit (${flowQty(computed.suits)})`} value={flowMoney(cost.costPerSaree)} strong />
+        </div>
+      </Card>
+
+      <Card title="Remark">
+        <textarea className={`${inputClass} min-h-[72px]`} value={remark} onChange={event => setRemark(event.target.value)} />
+      </Card>
+      {saved && (
+        <Card>
+          <p className="text-xs font-semibold text-slate-600">
+            {saved.jobAllottedPcs > 0
+              ? `${flowQty(saved.jobAllottedPcs)} of ${flowQty(saved.totalSarees)} suits given for job work.`
+              : `${flowQty(saved.totalSarees)} suits ready for dyeing and job work.`}
+          </p>
+          {saved.receiptId && (
+            <div className="mt-1 flex gap-4">
+              {computed.filled.some(row => row.section === 'dupatta') && (
+                <a href={`${flowBase()}/dyeing?new=1`} className="text-xs font-black text-teal-700 underline">Send dupatta for dyeing</a>
+              )}
+              {saved.jobAllottedPcs < saved.totalSarees && (
+                <a href={`${flowBase()}/job-work?new=1`} className="text-xs font-black text-teal-700 underline">Give for job work</a>
+              )}
+            </div>
           )}
         </Card>
       )}

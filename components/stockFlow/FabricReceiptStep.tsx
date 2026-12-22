@@ -15,6 +15,7 @@ import {
   flowQty,
   lineMtrs,
   perPiece,
+  isMillKind,
   pieceWord,
   receivedLineValue
 } from '../../utils/stockFlowCost';
@@ -381,8 +382,8 @@ const ReceiptForm: React.FC<{
         </Card>
       )}
 
-      {purchase.flowKind === 'saree-mill' ? (
-        <Notice error="This receipt is written by a saree cutting. Change it on the cutting step." />
+      {isMillKind(purchase.flowKind) ? (
+        <Notice error="This receipt is written by a cutting. Change it on the cutting step." />
       ) : (
         <SaveBar
           saving={saving}

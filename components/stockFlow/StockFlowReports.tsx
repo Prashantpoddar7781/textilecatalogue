@@ -15,7 +15,7 @@ import {
   X
 } from 'lucide-react';
 import { stockFlowApi } from '../../services/api';
-import { FlowKind, ReadyUnit, currentFlowKind, flowDate, flowMoney, flowQty, pieceWord, round2 } from '../../utils/stockFlowCost';
+import { FlowKind, ReadyUnit, currentFlowKind, flowDate, flowMoney, flowQty, isMillKind, isSuitKind, pieceWord, round2 } from '../../utils/stockFlowCost';
 import { openUnit } from './PhotoSendStep';
 import { Card, Chip, Field, Notice, NumInput, UnitCard, flowBase, inputClass, numText, toNum } from './StockFlowUi';
 
@@ -36,8 +36,8 @@ const SUIT_ONLY: ReportKey[] = ['dyeing', 'stitching', 'bottom'];
 /** The reports of the flow chosen at the start, numbered for that flow. */
 function flowReports(kind: FlowKind = currentFlowKind()) {
   return REPORTS
-    .filter(item => kind === 'suit' || !SUIT_ONLY.includes(item.key))
-    .filter(item => kind !== 'saree-mill' || item.key !== 'fabric-receipt')
+    .filter(item => isSuitKind(kind) || !SUIT_ONLY.includes(item.key))
+    .filter(item => !isMillKind(kind) || item.key !== 'fabric-receipt')
     .map((item, index) => ({ ...item, no: index + 1 }));
 }
 
@@ -378,7 +378,7 @@ const ReportsHub: React.FC = () => {
             </a>
           )}
           <p className="mt-2 text-[11px] font-semibold text-slate-500">
-            Finished designs ({currentFlowKind() === 'suit' ? 'stitching receipt' : 'job work receipt'} onwards): {flowQty(data.readyStockPcs)} pcs worth {flowMoney(data.readyStockValue)}.
+            Finished designs ({isSuitKind(currentFlowKind()) ? 'stitching receipt' : 'job work receipt'} onwards): {flowQty(data.readyStockPcs)} pcs worth {flowMoney(data.readyStockValue)}.
           </p>
         </Card>
       )}
@@ -1249,7 +1249,7 @@ const PhotoReport: React.FC = () => {
         f={f}
         set={set}
         reset={reset}
-        placeholder={currentFlowKind() === 'suit' ? 'Design, photographer, stitcher, lot' : 'Design, photographer, khatawala, lot'}
+        placeholder={isSuitKind(currentFlowKind()) ? 'Design, photographer, stitcher, lot' : 'Design, photographer, khatawala, lot'}
         statuses={[
           { key: 'open', label: 'Photo pending', count: byStatus('open').length },
           { key: 'ready', label: 'Not sent', count: byStatus('ready').length },
@@ -1341,7 +1341,7 @@ const PackingReport: React.FC = () => {
         f={f}
         set={set}
         reset={reset}
-        placeholder={currentFlowKind() === 'suit' ? 'Design, packing type, stitcher, challan' : 'Design, packing type, khatawala, challan'}
+        placeholder={isSuitKind(currentFlowKind()) ? 'Design, packing type, stitcher, challan' : 'Design, packing type, khatawala, challan'}
         statuses={[
           { key: 'photo-received', label: 'To pack', count: byStatus('photo-received').length },
           { key: 'packed', label: 'Packed', count: packed.length },

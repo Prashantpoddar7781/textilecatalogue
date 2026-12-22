@@ -6,7 +6,11 @@
 export type FlowSection = 'top' | 'bottom' | 'dupatta' | 'saree' | 'grey' | 'process' | 'cutting';
 export type RatePer = 'M' | 'PCS';
 export type DyeingPer = 'PCS' | 'M' | 'LUMP';
-export type FlowKind = 'suit' | 'saree-resale' | 'saree-mill';
+/** suit is suit resale (the first flow, so its stored name stays). */
+export type FlowKind = 'suit' | 'suit-mill' | 'saree-resale' | 'saree-mill';
+export const FLOW_KINDS: FlowKind[] = ['suit', 'suit-mill', 'saree-resale', 'saree-mill'];
+export const isSuitKind = (kind?: string | null) => (kind || 'suit') === 'suit' || kind === 'suit-mill';
+export const isMillKind = (kind?: string | null) => kind === 'saree-mill' || kind === 'suit-mill';
 
 export const FLOW_SECTIONS: Array<{ key: FlowSection; label: string; parts: string[] }> = [
   { key: 'top', label: 'Top cut', parts: ['FRONT', 'BACK', 'LACE', 'SLEEVE'] },
@@ -30,11 +34,11 @@ export const ALL_SECTIONS = [...FLOW_SECTIONS, ...SAREE_SECTIONS, ...MILL_SECTIO
 
 const FLOW_KIND_KEY = 'stockFlowKind';
 
-/** Suit, saree resale or saree mill, as last chosen on this device. */
+/** Suit resale, suit mill, saree resale or saree mill, as last chosen on this device. */
 export function currentFlowKind(): FlowKind {
   try {
-    const saved = localStorage.getItem(FLOW_KIND_KEY);
-    return saved === 'saree-resale' || saved === 'saree-mill' ? saved : 'suit';
+    const saved = localStorage.getItem(FLOW_KIND_KEY) as FlowKind | null;
+    return saved && FLOW_KINDS.includes(saved) ? saved : 'suit';
   } catch {
     return 'suit';
   }
@@ -48,7 +52,7 @@ export function saveFlowKind(kind: FlowKind) {
   }
 }
 
-export const pieceWord = (kind: FlowKind = currentFlowKind()) => (kind === 'suit' ? 'suit' : 'saree');
+export const pieceWord = (kind: FlowKind = currentFlowKind()) => (isSuitKind(kind) ? 'suit' : 'saree');
 
 export const sectionsForKind = (kind: FlowKind) =>
   (kind === 'saree-resale' ? SAREE_SECTIONS : kind === 'saree-mill' ? MILL_SECTIONS : FLOW_SECTIONS);
@@ -635,6 +639,7 @@ export interface ReadyUnit {
 export interface FlowGreyPurchase {
   id: string;
   greyNo: number;
+  flowKind: FlowKind;
   purchaseDate: string;
   weaverName: string;
   quality?: string | null;
@@ -708,6 +713,11 @@ export interface FlowCutting {
   cuttingNo: number;
   cuttingDate: string;
   millReceiptId: string;
+  flowKind: FlowKind;
+  /** Suit mill: the top, bottom and dupatta cut lines. */
+  lines: CutLine[];
+  /** Suit mill: dupatta pcs already sent for dyeing, by cut line id. */
+  dyedByLine: Record<string, number>;
   cutterName?: string | null;
   mtrsUsed: number;
   cutPerSaree: number;
@@ -725,9 +735,22 @@ export interface FlowCutting {
   mill: FlowMillReceipt;
 }
 
+export interface CutLine {
+  id: string;
+  section: FlowSection;
+  part: string;
+  pcs: number;
+  cut: number;
+  mtrs: number;
+}
+
 export interface FlowCuttingRow {
   id: string;
   cuttingNo: number;
+  flowKind: FlowKind;
+  cutLines: Array<Pick<CutLine, 'section' | 'part' | 'pcs' | 'cut'>>;
+  purchaseId?: string | null;
+  receiptId?: string | null;
   cuttingDate: string;
   millNo: number;
   greyNo: number;
@@ -785,6 +808,20 @@ export function cuttingCost({ millMtrsReceived, millGreyCost, millProcessCost, m
   const cuttingAmount = round2((Number(totalSarees) || 0) * (Number(chargePerSaree) || 0));
   const totalCost = round2(greyCost + processCost + cuttingAmount);
   return { greyCost, processCost, cuttingAmount, totalCost, costPerSaree: perPiece(totalCost, totalSarees) };
+}
+
+/** Suit mill cutting: the lines' metres take their share of the mill cost; the charge is per suit. */
+export function suitCuttingCost({ millMtrsReceived, millGreyCost, millProcessCost, lines, suitPcs, chargePerSuit }: {
+  millMtrsReceived: number;
+  millGreyCost: number;
+  millProcessCost: number;
+  lines: Array<{ mtrs: number }>;
+  suitPcs: number;
+  chargePerSuit: number;
+}) {
+  const mtrsUsed = round2(lines.reduce((total, line) => total + (Number(line.mtrs) || 0), 0));
+  const cost = cuttingCost({ millMtrsReceived, millGreyCost, millProcessCost, mtrsUsed, totalSarees: suitPcs, chargePerSaree: chargePerSuit });
+  return { mtrsUsed, ...cost };
 }
 
 export const READY_STATUS_LABEL: Record<ReadyStatus, string> = {

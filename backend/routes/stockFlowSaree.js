@@ -19,30 +19,78 @@ import {
   revalueJobs
 } from './stockFlow.js';
 import {
+  FLOW_KINDS,
+  FLOW_SECTIONS,
+  MILL_KINDS,
+  allocateCost,
   cutFromSarees,
   cuttingCost,
+  defaultSuitPcs,
+  lineMtrs,
   millReceiptCost,
   perPiece,
   purchaseLineCosts,
   receivedLineValue,
   round2,
-  sareesFromCut
+  sareesFromCut,
+  suitCuttingCost
 } from '../utils/stockFlowCost.js';
 
 /**
- * Saree mill flow: grey purchase from the weaver, printing / dyeing at the mill,
- * and cutting into sarees. Each cutting writes one saree-mill fabric challan and
- * its receipt, so job work, photo and packing carry on as for any other fabric.
+ * Mill flows (saree mill and suit mill): grey purchase from the weaver, printing /
+ * dyeing at the mill, and cutting. A saree cutting is a cut per saree; a suit cutting
+ * is top, bottom and dupatta lines. Each cutting writes one fabric challan of its flow
+ * and its receipt, so the later steps carry on as for any other fabric.
  * Tracking only: nothing posts to a ledger, GST, outstanding, or ERP stock.
  */
 const router = express.Router();
 const TX = { timeout: 30000, maxWait: 10000 };
 const perMtr = (total, mtrs) => (mtrs > 0 ? Math.round((Number(total) || 0) / mtrs * 10000) / 10000 : 0);
+/** The flow a mill list is for; every mill flow when the query names none. */
+const kindQuery = (req) => (FLOW_KINDS.includes(req.query?.kind) ? req.query.kind : null);
+const greyKind = (grey) => grey?.flowKind || 'saree-mill';
+const SECTION_KEYS = FLOW_SECTIONS.map(section => section.key);
+
+/** Suit cut lines: a section, its part, pcs and cut; metres are pcs × cut. */
+function cleanCutLines(raw) {
+  const lines = [];
+  const seen = new Set();
+  for (const item of asArray(raw)) {
+    const section = SECTION_KEYS.includes(item?.section) ? item.section : null;
+    const pcs = round2(pos(item?.pcs));
+    const cut = round2(pos(item?.cut));
+    if (!section || !pcs || !cut) continue;
+    let id = text(item?.id, 40);
+    if (!id || seen.has(id) || id === 'cutting') id = newId();
+    seen.add(id);
+    const defaultPart = FLOW_SECTIONS.find(row => row.key === section)?.parts[0] || section.toUpperCase();
+    lines.push({ id, section, part: text(item?.part, 60).toUpperCase() || defaultPart, pcs, cut, mtrs: lineMtrs(pcs, cut) });
+  }
+  return lines;
+}
 
 async function jobPcsOnReceipt(db, receiptId) {
   if (!receiptId) return 0;
   const jobs = await db.stockFlowJobWork.findMany({ where: { receiptId }, select: { totalPcs: true } });
   return sum(jobs, job => job.totalPcs);
+}
+
+/** Dupatta pcs sent for dyeing from a cutting's receipt, keyed by the cut line they came from. */
+async function dyedByCutLine(db, receiptId) {
+  const map = new Map();
+  if (!receiptId) return map;
+  const [receipt, dyeings] = await Promise.all([
+    db.stockFlowReceipt.findUnique({ where: { id: receiptId }, select: { lines: true } }),
+    db.stockFlowDyeing.findMany({ where: { receiptId }, select: { lines: true } })
+  ]);
+  const cutLineOf = new Map(asArray(receipt?.lines).map(line => [line.id, line.sourceLineId]));
+  for (const dyeing of dyeings) {
+    for (const line of asArray(dyeing.lines)) {
+      const cutLineId = cutLineOf.get(line.sourceLineId);
+      if (cutLineId) map.set(cutLineId, round2((map.get(cutLineId) || 0) + pos(line.pcs)));
+    }
+  }
+  return map;
 }
 
 // ---------- saree step 1: grey purchase ----------
@@ -59,6 +107,7 @@ function greyView(grey, sentMtrs = 0, mills = []) {
   return {
     id: grey.id,
     greyNo: grey.greyNo,
+    flowKind: greyKind(grey),
     purchaseDate: ymd(grey.purchaseDate),
     weaverName: grey.weaverName,
     quality: grey.quality,
@@ -97,6 +146,58 @@ async function buildGrey(userId, body, existing) {
   };
 }
 
+/** Challan lines of a saree cutting: grey, printing / dyeing and cutting, each on all the sarees. */
+function sareeChallanLines(cutting, cost) {
+  const sarees = cutting.totalSarees;
+  return [
+    { id: 'grey', section: 'grey', part: 'GREY', amount: cost.greyCost },
+    { id: 'process', section: 'process', part: 'PRINTING / DYEING', amount: cost.processCost },
+    { id: 'cutting', section: 'cutting', part: 'CUTTING', amount: cost.cuttingAmount }
+  ].filter((line, index) => line.amount > 0 || index === 0).map(line => ({
+    ...line,
+    pcs: sarees,
+    cut: cutting.cutPerSaree,
+    mtrs: 0,
+    rate: perPiece(line.amount, sarees),
+    per: 'PCS'
+  }));
+}
+
+/**
+ * Challan lines of a suit cutting: each top, bottom and dupatta line carries the mill's
+ * grey and process cost on its metres; the cutting charge is its own line on the suit pcs.
+ */
+function suitChallanLines(cutting, cost) {
+  const cutLines = asArray(cutting.lines);
+  const fabric = round2(cost.greyCost + cost.processCost);
+  const amounts = allocateCost(cutLines.map(line => ({ mtrs: line.mtrs })), fabric);
+  const lines = cutLines.map((line, index) => ({
+    id: line.id,
+    section: line.section,
+    part: line.part,
+    pcs: line.pcs,
+    cut: line.cut,
+    mtrs: line.mtrs,
+    amount: amounts[index] || 0,
+    rate: line.mtrs > 0 ? round2((amounts[index] || 0) / line.mtrs) : 0,
+    per: 'M'
+  }));
+  if (cost.cuttingAmount > 0) {
+    lines.push({
+      id: 'cutting',
+      section: 'cutting',
+      part: 'CUTTING',
+      pcs: cutting.totalSarees,
+      cut: 0,
+      mtrs: 0,
+      amount: cost.cuttingAmount,
+      rate: perPiece(cost.cuttingAmount, cutting.totalSarees),
+      per: 'PCS'
+    });
+  }
+  return lines;
+}
+
 /** Writes the challan and receipt a cutting stands for, then revalues the job works on it. */
 async function syncCutting(tx, cuttingId) {
   const cutting = await tx.stockFlowCutting.findUnique({
@@ -106,6 +207,8 @@ async function syncCutting(tx, cuttingId) {
   if (!cutting) return;
   const mill = cutting.millReceipt;
   const grey = mill.greyPurchase;
+  const kind = greyKind(grey);
+  const suit = kind === 'suit-mill';
   const cost = cuttingCost({
     millMtrsReceived: mill.mtrsReceived,
     millGreyCost: mill.greyCost,
@@ -114,23 +217,11 @@ async function syncCutting(tx, cuttingId) {
     totalSarees: cutting.totalSarees,
     chargePerSaree: cutting.chargePerSaree
   });
-  const sarees = cutting.totalSarees;
-  const cut = cutting.cutPerSaree;
-  const lines = [
-    { id: 'grey', section: 'grey', part: 'GREY', amount: cost.greyCost },
-    { id: 'process', section: 'process', part: 'PRINTING / DYEING', amount: cost.processCost },
-    { id: 'cutting', section: 'cutting', part: 'CUTTING', amount: cost.cuttingAmount }
-  ].filter((line, index) => line.amount > 0 || index === 0).map(line => ({
-    ...line,
-    pcs: sarees,
-    cut,
-    mtrs: 0,
-    rate: perPiece(line.amount, sarees),
-    per: 'PCS'
-  }));
-  const remark = `Saree cutting ${cutting.cuttingNo} · mill receipt ${mill.millNo} · grey ${grey.greyNo}`;
+  const pieces = cutting.totalSarees;
+  const lines = suit ? suitChallanLines(cutting, cost) : sareeChallanLines(cutting, cost);
+  const remark = `${suit ? 'Suit' : 'Saree'} cutting ${cutting.cuttingNo} · mill receipt ${mill.millNo} · grey ${grey.greyNo}`;
   const purchaseData = {
-    flowKind: 'saree-mill',
+    flowKind: kind,
     challanNo: `CUT-${cutting.cuttingNo}`,
     purchaseDate: cutting.cuttingDate,
     supplierName: grey.weaverName,
@@ -148,7 +239,7 @@ async function syncCutting(tx, cuttingId) {
     roundOff: 0,
     challanAmount: cost.totalCost,
     amountTyped: true,
-    suitPcs: sarees,
+    suitPcs: pieces,
     perPieceCost: cost.costPerSaree
   };
   const existingPurchase = cutting.purchaseId
@@ -168,13 +259,13 @@ async function syncCutting(tx, cuttingId) {
     sourceLineId: line.id,
     section: line.section,
     part: line.part,
-    orderedPcs: sarees,
-    pcs: sarees,
-    cut,
-    mtrs: 0,
-    costPerMtr: 0,
+    orderedPcs: line.pcs,
+    pcs: line.pcs,
+    cut: line.cut,
+    mtrs: line.mtrs,
+    costPerMtr: costs[index].costPerMtr,
     costPerPc: costs[index].costPerPc,
-    value: receivedLineValue({ pcs: sarees, mtrs: 0, costPerMtr: 0, costPerPc: costs[index].costPerPc })
+    value: receivedLineValue({ pcs: line.pcs, mtrs: line.mtrs, costPerMtr: costs[index].costPerMtr, costPerPc: costs[index].costPerPc })
   }));
   const receivedValue = sum(receiptLines, line => line.value);
   const receiptData = {
@@ -185,8 +276,8 @@ async function syncCutting(tx, cuttingId) {
     photos: photosOf(cutting),
     lines: receiptLines,
     receivedValue,
-    suitPcs: sarees,
-    perPieceCost: perPiece(receivedValue, sarees)
+    suitPcs: pieces,
+    perPieceCost: perPiece(receivedValue, pieces)
   };
   let receipt;
   if (existingReceipt) {
@@ -231,8 +322,9 @@ async function revalueGrey(tx, greyId) {
 }
 
 router.get('/grey-purchases', ...guard, handle(async (req, res) => {
+  const kind = kindQuery(req);
   const greys = await prisma.stockFlowGreyPurchase.findMany({
-    where: { userId: req.user.userId },
+    where: { userId: req.user.userId, ...(kind ? { flowKind: kind } : {}) },
     include: { millReceipts: { select: { mtrsSent: true } } },
     orderBy: [{ purchaseDate: 'desc' }, { greyNo: 'desc' }]
   });
@@ -241,6 +333,7 @@ router.get('/grey-purchases', ...guard, handle(async (req, res) => {
     return {
       id: grey.id,
       greyNo: grey.greyNo,
+      flowKind: greyKind(grey),
       purchaseDate: ymd(grey.purchaseDate),
       weaverName: grey.weaverName,
       quality: grey.quality,
@@ -269,7 +362,8 @@ router.get('/grey-purchases/:id', ...guard, handle(async (req, res) => {
 router.post('/grey-purchases', ...guard, handle(async (req, res) => {
   const userId = req.user.userId;
   const data = await buildGrey(userId, req.body || {}, null);
-  const created = await createNumbered('stockFlowGreyPurchase', 'greyNo', userId, data);
+  const flowKind = MILL_KINDS.includes(req.body?.flowKind) ? req.body.flowKind : 'saree-mill';
+  const created = await createNumbered('stockFlowGreyPurchase', 'greyNo', userId, { ...data, flowKind });
   res.status(201).json({ grey: { id: created.id, greyNo: created.greyNo } });
 }));
 
@@ -380,8 +474,9 @@ async function buildMill(userId, body, existing) {
 }
 
 router.get('/mill-receipts', ...guard, handle(async (req, res) => {
+  const kind = kindQuery(req);
   const mills = await prisma.stockFlowMillReceipt.findMany({
-    where: { userId: req.user.userId },
+    where: { userId: req.user.userId, ...(kind ? { greyPurchase: { flowKind: kind } } : {}) },
     include: { greyPurchase: true, cuttings: { select: { mtrsUsed: true } } },
     orderBy: [{ receiptDate: 'desc' }, { millNo: 'desc' }]
   });
@@ -390,6 +485,7 @@ router.get('/mill-receipts', ...guard, handle(async (req, res) => {
     return {
       id: mill.id,
       millNo: mill.millNo,
+      flowKind: greyKind(mill.greyPurchase),
       receiptDate: ymd(mill.receiptDate),
       greyNo: mill.greyPurchase.greyNo,
       weaverName: mill.greyPurchase.weaverName,
@@ -451,11 +547,12 @@ router.delete('/mill-receipts/:id', ...guard, handle(async (req, res) => {
 async function buildCutting(userId, body, existing) {
   const millReceiptId = existing ? existing.millReceiptId : text(body.millReceiptId, 40);
   if (!millReceiptId) throw new FlowError('Import the mill receipt (step 2) first.');
-  const mill = await prisma.stockFlowMillReceipt.findFirst({ where: { id: millReceiptId, userId } });
+  const mill = await prisma.stockFlowMillReceipt.findFirst({ where: { id: millReceiptId, userId }, include: { greyPurchase: true } });
   if (!mill) throw new FlowError('That mill receipt was not found.', 404);
   const cuttingDate = dateOnly(body.cuttingDate);
   if (!cuttingDate) throw new FlowError('Choose the cutting date.');
   const available = round2(Math.max(0, mill.mtrsReceived - await cutMtrsOfMill(prisma, mill.id, existing?.id)));
+  if (greyKind(mill.greyPurchase) === 'suit-mill') return buildSuitCutting(body, existing, { mill, cuttingDate, available });
   const mtrsUsed = round2(pos(body.mtrsUsed));
   if (!mtrsUsed) throw new FlowError('Type the metres cut.');
   if (mtrsUsed > available + EPS) throw new FlowError(`Only ${available} m of mill receipt ${mill.millNo} are left to cut.`);
@@ -493,11 +590,58 @@ async function buildCutting(userId, body, existing) {
   };
 }
 
+/** Suit cutting: top, bottom and dupatta lines; suit pcs default to the largest line. */
+async function buildSuitCutting(body, existing, { mill, cuttingDate, available }) {
+  const lines = cleanCutLines(body.lines);
+  if (!lines.length) throw new FlowError('Add at least one top, bottom or dupatta line with pcs and cut.');
+  const suitPcs = Math.floor(pos(body.totalSarees)) || Math.floor(defaultSuitPcs(lines));
+  if (suitPcs < 1) throw new FlowError('Type the number of suits.');
+  const chargePerSuit = round2(pos(body.chargePerSaree));
+  const cost = suitCuttingCost({
+    millMtrsReceived: mill.mtrsReceived,
+    millGreyCost: mill.greyCost,
+    millProcessCost: mill.processCost,
+    lines,
+    suitPcs,
+    chargePerSuit
+  });
+  if (cost.mtrsUsed > available + EPS) {
+    throw new FlowError(`These lines use ${cost.mtrsUsed} m, but only ${available} m of mill receipt ${mill.millNo} are left to cut.`);
+  }
+  if (existing?.receiptId) {
+    const allotted = await jobPcsOnReceipt(prisma, existing.receiptId);
+    if (suitPcs + EPS < allotted) {
+      throw new FlowError(`${allotted} suits of this cutting are already given for job work, so suits cannot be below ${allotted}.`);
+    }
+    const dyed = await dyedByCutLine(prisma, existing.receiptId);
+    for (const [cutLineId, pcs] of dyed) {
+      const line = lines.find(row => row.id === cutLineId);
+      if (!line || line.pcs + EPS < pcs) {
+        const was = asArray(existing.lines).find(row => row.id === cutLineId);
+        throw new FlowError(`${pcs} pcs of ${was?.part || 'the dupatta'} are already sent for dyeing, so that line cannot go below ${pcs}.`);
+      }
+    }
+  }
+  return {
+    cuttingDate,
+    millReceiptId: mill.id,
+    cutterName: text(body.cutterName, 160) || null,
+    cutPerSaree: 0,
+    totalSarees: suitPcs,
+    chargePerSaree: chargePerSuit,
+    ...cost,
+    lines,
+    remark: text(body.remark, 500) || null,
+    photos: cleanPhotos(body.photos)
+  };
+}
+
 router.get('/cuttings', ...guard, handle(async (req, res) => {
   const userId = req.user.userId;
+  const kind = kindQuery(req);
   const [cuttings, jobs] = await Promise.all([
     prisma.stockFlowCutting.findMany({
-      where: { userId },
+      where: { userId, ...(kind ? { millReceipt: { greyPurchase: { flowKind: kind } } } : {}) },
       include: { millReceipt: { include: { greyPurchase: true } } },
       orderBy: [{ cuttingDate: 'desc' }, { cuttingNo: 'desc' }]
     }),
@@ -509,6 +653,10 @@ router.get('/cuttings', ...guard, handle(async (req, res) => {
     rows: cuttings.map(cutting => ({
       id: cutting.id,
       cuttingNo: cutting.cuttingNo,
+      flowKind: greyKind(cutting.millReceipt.greyPurchase),
+      cutLines: asArray(cutting.lines).map(line => ({ section: line.section, part: line.part, pcs: line.pcs, cut: line.cut })),
+      purchaseId: cutting.purchaseId,
+      receiptId: cutting.receiptId,
       cuttingDate: ymd(cutting.cuttingDate),
       millNo: cutting.millReceipt.millNo,
       greyNo: cutting.millReceipt.greyPurchase.greyNo,
@@ -537,6 +685,9 @@ router.get('/cuttings/:id', ...guard, handle(async (req, res) => {
       cuttingNo: cutting.cuttingNo,
       cuttingDate: ymd(cutting.cuttingDate),
       millReceiptId: cutting.millReceiptId,
+      flowKind: greyKind(cutting.millReceipt.greyPurchase),
+      lines: asArray(cutting.lines),
+      dyedByLine: Object.fromEntries(await dyedByCutLine(prisma, cutting.receiptId)),
       cutterName: cutting.cutterName,
       mtrsUsed: cutting.mtrsUsed,
       cutPerSaree: cutting.cutPerSaree,
@@ -586,7 +737,10 @@ router.delete('/cuttings/:id', ...guard, handle(async (req, res) => {
   const existing = await prisma.stockFlowCutting.findFirst({ where: { id: req.params.id, userId: req.user.userId } });
   if (!existing) throw new FlowError('Cutting not found.', 404);
   if (await jobPcsOnReceipt(prisma, existing.receiptId)) {
-    throw new FlowError('Sarees of this cutting are already given for job work. Delete that job work first.', 409);
+    throw new FlowError('Pieces of this cutting are already given for job work. Delete that job work first.', 409);
+  }
+  if (existing.receiptId && await prisma.stockFlowDyeing.count({ where: { receiptId: existing.receiptId } })) {
+    throw new FlowError('Dupattas of this cutting are already sent for dyeing. Delete that dyeing first.', 409);
   }
   await prisma.$transaction(async (tx) => {
     if (existing.receiptId) await tx.stockFlowReceipt.deleteMany({ where: { id: existing.receiptId } });

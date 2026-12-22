@@ -17,7 +17,7 @@ import {
   firstThumb,
   createNumbered
 } from './stockFlow.js';
-import { designCostRows, designKey, purchaseLineCosts, round2 } from '../utils/stockFlowCost.js';
+import { FLOW_KINDS, designCostRows, designKey, isMillKind, isSuitKind, purchaseLineCosts, round2 } from '../utils/stockFlowCost.js';
 import { daysSince, loadFlowState, unitKey } from '../utils/stockFlowState.js';
 
 /**
@@ -29,8 +29,8 @@ const router = express.Router();
 
 const unitsByKey = (state) => new Map(state.readyUnits().map(unit => [unit.key, unit]));
 
-/** The flow a list is for (suit, saree-resale, saree-mill); every flow when the query names none. */
-const kindQuery = (req) => (['suit', 'saree-resale', 'saree-mill'].includes(req.query?.kind) ? req.query.kind : null);
+/** The flow a list is for (suit, suit-mill, saree-resale, saree-mill); every flow when the query names none. */
+const kindQuery = (req) => (FLOW_KINDS.includes(req.query?.kind) ? req.query.kind : null);
 const ofKind = (req, unit) => !kindQuery(req) || unit?.flowKind === kindQuery(req);
 const anyOfKind = (req, units) => !kindQuery(req) || units.some(unit => ofKind(req, unit));
 
@@ -685,7 +685,7 @@ function stitchingReport(s) {
   for (const receipt of s.jobReceipts) {
     const job = s.job.get(receipt.jobWorkId);
     const purchase = s.jobPurchase(job);
-    if ((purchase?.flowKind || 'suit') !== 'suit') continue;
+    if (!isSuitKind(purchase?.flowKind)) continue;
     for (const line of asArray(receipt.lines)) {
       const availablePcs = round2(pos(line.pcs) - (s.stitchedByJobReceiptLine.get(`${receipt.id}:${line.id}`) || 0));
       if (availablePcs <= EPS) continue;
@@ -768,7 +768,7 @@ function stitchingReport(s) {
 function bottomReport(s) {
   const rows = [];
   for (const purchase of s.purchases) {
-    if (s.hasBottom(purchase) || (purchase.flowKind || 'suit') !== 'suit') continue;
+    if (s.hasBottom(purchase) || !isSuitKind(purchase.flowKind)) continue;
     const base = {
       purchaseId: purchase.id,
       challanNo: purchase.challanNo,
@@ -862,7 +862,7 @@ function scopeState(s, kind) {
   if (!kind) return s;
   const keep = (purchase) => (purchase?.flowKind || 'suit') === kind;
   const keepJob = (job) => keep(s.jobPurchase(job));
-  const suit = kind === 'suit';
+  const suit = isSuitKind(kind);
   return {
     ...s,
     purchases: s.purchases.filter(keep),
@@ -880,12 +880,13 @@ const SUIT_ONLY_STAGES = new Set(['dyeing', 'design-stock', 'stitching']);
 router.get('/reports/:key', ...guard, handle(async (req, res) => {
   const kind = kindQuery(req);
   const s = scopeState(await loadFlowState(prisma, req.user.userId), kind);
-  if (req.params.key === 'overview' && kind && kind !== 'suit') {
+  if (req.params.key === 'overview' && kind && (!isSuitKind(kind) || isMillKind(kind))) {
     const overview = overviewReport(s);
     return res.json({
       ...overview,
-      stages: overview.stages.filter(stage => !SUIT_ONLY_STAGES.has(stage.key)),
-      bottomPending: 0
+      stages: overview.stages.filter(stage => (isSuitKind(kind) || !SUIT_ONLY_STAGES.has(stage.key))
+        && (!isMillKind(kind) || stage.key !== 'fabric')),
+      bottomPending: isSuitKind(kind) ? overview.bottomPending : 0
     });
   }
   switch (req.params.key) {

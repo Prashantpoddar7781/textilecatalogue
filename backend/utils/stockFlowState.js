@@ -1,5 +1,6 @@
 import {
   ALL_SECTIONS,
+  isSuitKind,
   cleanStitchRates,
   costSummary,
   designCostRows,
@@ -201,7 +202,7 @@ export async function loadFlowState(prisma, userId) {
       const job = s.job.get(receipt.jobWorkId);
       const purchase = s.jobPurchase(job);
       const flowKind = purchase?.flowKind || 'suit';
-      if (flowKind === 'suit') continue;
+      if (isSuitKind(flowKind)) continue;
       for (const line of list(receipt.lines)) {
         const program = s.program(job, line.programId);
         const base = designCostRows({ summary: s.jobSummary(job), programRate: Number(program?.rate) || 0 });
@@ -259,7 +260,7 @@ export async function loadFlowState(prisma, userId) {
         const finalPhotos = photoList(line.finalPhotos);
         units.push(finishUnit({
           key: unitKey(receipt.id, line.id),
-          flowKind: 'suit',
+          flowKind: purchase?.flowKind || 'suit',
           entryStep: 'stitch-receipt',
           stitchReceiptId: receipt.id,
           stitchReceiptLineId: line.id,
