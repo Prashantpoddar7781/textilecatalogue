@@ -2829,7 +2829,7 @@ export const stockFlowApi = {
       method: 'PUT',
       body: json(body)
     }),
-  report: <T,>(key: string) => request<T>(`/stock-flow/reports/${key}`),
+  report: <T,>(key: string) => request<T>(ofFlow(`/stock-flow/reports/${key}`)),
 
   greyPurchases: (pendingOnly = false) =>
     request<{ rows: FlowGreyPurchaseRow[] }>(`/stock-flow/grey-purchases${pendingOnly ? '?pending=1' : ''}`),

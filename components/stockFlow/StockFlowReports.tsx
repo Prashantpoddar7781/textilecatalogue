@@ -15,7 +15,7 @@ import {
   X
 } from 'lucide-react';
 import { stockFlowApi } from '../../services/api';
-import { ReadyUnit, flowDate, flowMoney, flowQty, round2 } from '../../utils/stockFlowCost';
+import { FlowKind, ReadyUnit, currentFlowKind, flowDate, flowMoney, flowQty, pieceWord, round2 } from '../../utils/stockFlowCost';
 import { openUnit } from './PhotoSendStep';
 import { Card, Chip, Field, Notice, NumInput, UnitCard, flowBase, inputClass, numText, toNum } from './StockFlowUi';
 
@@ -30,6 +30,19 @@ const REPORTS: Array<{ key: ReportKey; no: number; title: string; description: s
   { key: 'packing', no: 6, title: 'Packing', description: 'Designs to pack, packed stock, packing type and final cost.', icon: Package },
   { key: 'bottom', no: 7, title: 'Pending Bottom', description: 'Challans with no bottom cut, then their designs. Tap a design to add 1 pc bottom cost.', icon: ClipboardList }
 ];
+
+const SUIT_ONLY: ReportKey[] = ['dyeing', 'stitching', 'bottom'];
+
+/** The reports of the flow chosen at the start, numbered for that flow. */
+function flowReports(kind: FlowKind = currentFlowKind()) {
+  return REPORTS
+    .filter(item => kind === 'suit' || !SUIT_ONLY.includes(item.key))
+    .filter(item => kind !== 'saree-mill' || item.key !== 'fabric-receipt')
+    .map((item, index) => ({ ...item, no: index + 1 }));
+}
+
+const piece = () => pieceWord(currentFlowKind());
+const Pieces = () => `${piece().charAt(0).toUpperCase()}${piece().slice(1)}s`;
 
 const open = (path: string) => { window.location.href = `${flowBase()}${path}`; };
 
@@ -261,14 +274,24 @@ const days = (n: number) => (n ? `${n} day${n === 1 ? '' : 's'}` : 'today');
 // ---------- entry ----------
 
 export const FlowReports: React.FC<{ reportKey: string | null }> = ({ reportKey }) => {
-  const report = REPORTS.find(item => item.key === reportKey);
+  const reports = flowReports();
+  const report = reports.find(item => item.key === reportKey);
+  const outside = Boolean(reportKey) && !report && REPORTS.some(item => item.key === reportKey);
   return (
     <>
+      {outside && (
+        <Card>
+          <p className="text-sm font-semibold text-slate-600">
+            This report is not part of the {piece()} flow.{' '}
+            <a href={`${flowBase()}/reports`} className="font-black text-teal-700 underline">Open the {piece()} reports</a>
+          </p>
+        </Card>
+      )}
       {report ? (
         <div className="flex items-center justify-between gap-2">
           <a href={`${flowBase()}/reports`} className="text-xs font-black text-teal-700 underline">← All reports</a>
           <div className="flex gap-1.5 overflow-x-auto">
-            {REPORTS.map(item => (
+            {reports.map(item => (
               <a
                 key={item.key}
                 href={`${flowBase()}/reports/${item.key}`}
@@ -280,7 +303,7 @@ export const FlowReports: React.FC<{ reportKey: string | null }> = ({ reportKey 
           </div>
         </div>
       ) : null}
-      {!report && <ReportsHub />}
+      {!report && !outside && <ReportsHub />}
       {report?.key === 'fabric-receipt' && <FabricReceiptReport />}
       {report?.key === 'dyeing' && <DyeingReport />}
       {report?.key === 'job-work' && <JobWorkReport />}
@@ -293,8 +316,8 @@ export const FlowReports: React.FC<{ reportKey: string | null }> = ({ reportKey 
 };
 
 export const reportTitle = (key: string | null) => {
-  const report = REPORTS.find(item => item.key === key);
-  return report ? `Report ${report.no}. ${report.title}` : 'Stock Reports';
+  const report = flowReports().find(item => item.key === key);
+  return report ? `Report ${report.no}. ${report.title}` : `${Pieces().replace(/s$/, '')} Stock Reports`;
 };
 
 // ---------- overview ----------
@@ -323,7 +346,7 @@ const ReportsHub: React.FC = () => {
     <>
       <div className="rounded-2xl bg-gradient-to-br from-amber-600 to-amber-800 p-4 text-white shadow">
         <p className="flex items-center gap-2 text-lg font-black"><BarChart3 className="h-5 w-5" /> Where the stock is now</p>
-        <p className="mt-1 text-sm font-semibold text-amber-100">Every stage from challan to packed suit. Tap a stage to open its report.</p>
+        <p className="mt-1 text-sm font-semibold text-amber-100">Every stage of the {piece()} flow, up to packed {piece()}s. Tap a stage to open its report.</p>
       </div>
       {!data && <Loading error={error} />}
       {data && (
@@ -355,12 +378,12 @@ const ReportsHub: React.FC = () => {
             </a>
           )}
           <p className="mt-2 text-[11px] font-semibold text-slate-500">
-            Finished designs (step 7 onwards): {flowQty(data.readyStockPcs)} pcs worth {flowMoney(data.readyStockValue)}.
+            Finished designs ({currentFlowKind() === 'suit' ? 'stitching receipt' : 'job work receipt'} onwards): {flowQty(data.readyStockPcs)} pcs worth {flowMoney(data.readyStockValue)}.
           </p>
         </Card>
       )}
       <div className="space-y-2.5">
-        {REPORTS.map(item => {
+        {flowReports().map(item => {
           const Icon = item.icon;
           return (
             <a
@@ -463,14 +486,14 @@ const FabricReceiptReport: React.FC = () => {
         { label: 'Ordered pcs (all parts)', value: flowQty(total(shown, row => row.orderedPcs)) },
         { label: 'Received pcs', value: flowQty(total(shown, row => row.receivedPcs)), tone: 'teal' },
         { label: 'Pending pcs', value: flowQty(total(shown, row => row.pendingPcs)), tone: 'amber' },
-        { label: 'Suits pending', value: flowQty(total(shown, row => row.suitPendingPcs)), tone: 'amber' },
+        { label: `${Pieces()} pending`, value: flowQty(total(shown, row => row.suitPendingPcs)), tone: 'amber' },
         { label: 'Pending value', value: flowMoney(total(shown, row => row.pendingValue)), tone: 'rose' },
         { label: 'Challan amount', value: flowMoney(total(shown, row => row.challanAmount)) },
         { label: 'No bottom cut', value: String(shown.filter(row => row.noBottom).length) }
       ]} />
       <GroupTable
         title="Pending by supplier"
-        columns={['Supplier', 'Challans', 'Suits pending', 'Value', 'Oldest']}
+        columns={['Supplier', 'Challans', `${Pieces()} pending`, 'Value', 'Oldest']}
         rows={suppliers.map(([name, item]) => ({
           key: name,
           cells: [name, item.challans, flowQty(item.pending), flowMoney(item.value), days(item.oldest)]
@@ -519,7 +542,7 @@ const FabricReceiptReport: React.FC = () => {
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {row.receipts.map(receipt => (
                   <button key={receipt.id} type="button" onClick={() => open(`/receipt?edit=${receipt.id}`)} className="rounded-full bg-teal-50 px-2 py-0.5 text-[11px] font-black text-teal-800">
-                    Receipt {receipt.receiptNo} · {flowDate(receipt.receiptDate)} · {flowQty(receipt.suitPcs)} suits
+                    Receipt {receipt.receiptNo} · {flowDate(receipt.receiptDate)} · {flowQty(receipt.suitPcs)} {piece()}s
                   </button>
                 ))}
               </div>
@@ -938,7 +961,7 @@ const JobWorkReport: React.FC = () => {
       {view === 'not-given' && (
         <div className="space-y-2">
           {f.party && <Notice error="Clear the khatawala filter: these pcs are not with any khatawala yet." />}
-          {!notGivenShown.length && !f.party && <Empty text="Every received suit is given to a khatawala." />}
+          {!notGivenShown.length && !f.party && <Empty text={`Every received ${piece()} is given to a khatawala.`} />}
           {notGivenShown.map(row => (
             <RowCard
               key={row.key}
@@ -1226,7 +1249,7 @@ const PhotoReport: React.FC = () => {
         f={f}
         set={set}
         reset={reset}
-        placeholder="Design, photographer, stitcher, lot"
+        placeholder={currentFlowKind() === 'suit' ? 'Design, photographer, stitcher, lot' : 'Design, photographer, khatawala, lot'}
         statuses={[
           { key: 'open', label: 'Photo pending', count: byStatus('open').length },
           { key: 'ready', label: 'Not sent', count: byStatus('ready').length },
@@ -1318,7 +1341,7 @@ const PackingReport: React.FC = () => {
         f={f}
         set={set}
         reset={reset}
-        placeholder="Design, packing type, stitcher, challan"
+        placeholder={currentFlowKind() === 'suit' ? 'Design, packing type, stitcher, challan' : 'Design, packing type, khatawala, challan'}
         statuses={[
           { key: 'photo-received', label: 'To pack', count: byStatus('photo-received').length },
           { key: 'packed', label: 'Packed', count: packed.length },
@@ -1333,7 +1356,7 @@ const PackingReport: React.FC = () => {
         { label: 'Packed (final stock)', value: `${packed.length} · ${flowQty(total(packed, unit => unit.pcs))} pcs`, tone: 'teal' },
         { label: 'Packing cost', value: flowMoney(total(packed, unit => unit.packingPerPc * unit.pcs)) },
         { label: 'Final stock value', value: flowMoney(total(packed, unit => unit.stockValue)), tone: 'teal' },
-        { label: 'Avg final cost / suit', value: flowMoney(total(packed, unit => unit.pcs) ? total(packed, unit => unit.stockValue) / total(packed, unit => unit.pcs) : 0) },
+        { label: `Avg final cost / ${piece()}`, value: flowMoney(total(packed, unit => unit.pcs) ? total(packed, unit => unit.stockValue) / total(packed, unit => unit.pcs) : 0) },
         { label: 'Still before photo', value: `${notYet.length} · ${flowQty(total(notYet, unit => unit.pcs))} pcs` }
       ]} />
       <GroupTable

@@ -115,7 +115,7 @@ export const StockFlowApp: React.FC<Props> = ({ base, step, reportKey = null, is
           {step === 'grey' && <GreyPurchaseStep meta={meta} reloadMeta={loadMeta} />}
           {step === 'mill' && <MillReceiptStep meta={meta} reloadMeta={loadMeta} />}
           {step === 'cutting' && <CuttingStep meta={meta} reloadMeta={loadMeta} />}
-          {step === 'reports' && <FlowReports reportKey={reportKey} />}
+          {step === 'reports' && <ReportsOfFlow kind={kind} reportKey={reportKey} onChoose={chooseKind} />}
           {!step && <FlowHub base={base} kind={kind} onChoose={chooseKind} />}
         </>
       )}
@@ -190,6 +190,25 @@ const FlowKindPicker: React.FC<{ kind: FlowKind; onChoose: (kind: FlowKind) => v
         <p className="mt-2 text-xs font-bold text-amber-700">Choose resale (buy sarees ready) or mill (grey, mill, cutting).</p>
       )}
     </Card>
+  );
+};
+
+/** Reports of the flow that is chosen. Changing the flow here reloads the report for that flow. */
+const ReportsOfFlow: React.FC<{ kind: FlowKind; reportKey: string | null; onChoose: (kind: FlowKind) => void }> = ({
+  kind,
+  reportKey,
+  onChoose
+}) => {
+  const [askingSaree, setAskingSaree] = useState(false);
+  const choose = (next: FlowKind) => {
+    setAskingSaree(false);
+    onChoose(next);
+  };
+  return (
+    <>
+      <FlowKindPicker kind={kind} onChoose={choose} onAskSaree={() => setAskingSaree(true)} />
+      {!askingSaree && <FlowReports key={kind} reportKey={reportKey} />}
+    </>
   );
 };
 
@@ -273,7 +292,11 @@ const FlowHub: React.FC<{ base: string; kind: FlowKind; onChoose: (kind: FlowKin
         <div className="min-w-0 flex-1">
           <p className="text-base font-black text-slate-900">Reports</p>
           <p className="text-xs font-semibold text-slate-600">
-            Stock at every stage: fabric, dyeing, khatawala, stitching, photo, packing and pending bottom.
+            {kind === 'suit'
+              ? 'Suit stock at every stage: fabric, dyeing, khatawala, stitching, photo, packing and pending bottom.'
+              : kind === 'saree-mill'
+                ? 'Saree (mill) stock at every stage: khatawala, photo and packing.'
+                : 'Saree (resale) stock at every stage: fabric, khatawala, photo and packing.'}
           </p>
         </div>
         <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />

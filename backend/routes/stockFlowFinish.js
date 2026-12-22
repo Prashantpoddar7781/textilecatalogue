@@ -857,8 +857,37 @@ function overviewReport(s) {
   };
 }
 
+/** The same books seen from one flow: only that flow's challans and everything made from them. */
+function scopeState(s, kind) {
+  if (!kind) return s;
+  const keep = (purchase) => (purchase?.flowKind || 'suit') === kind;
+  const keepJob = (job) => keep(s.jobPurchase(job));
+  const suit = kind === 'suit';
+  return {
+    ...s,
+    purchases: s.purchases.filter(keep),
+    receipts: s.receipts.filter(receipt => keep(s.purchase.get(receipt.purchaseId))),
+    jobs: s.jobs.filter(keepJob),
+    jobReceipts: s.jobReceipts.filter(receipt => keepJob(s.job.get(receipt.jobWorkId))),
+    stitchings: suit ? s.stitchings : [],
+    stitchReceipts: suit ? s.stitchReceipts : [],
+    readyUnits: () => s.readyUnits().filter(unit => (unit.flowKind || 'suit') === kind)
+  };
+}
+
+const SUIT_ONLY_STAGES = new Set(['dyeing', 'design-stock', 'stitching']);
+
 router.get('/reports/:key', ...guard, handle(async (req, res) => {
-  const s = await loadFlowState(prisma, req.user.userId);
+  const kind = kindQuery(req);
+  const s = scopeState(await loadFlowState(prisma, req.user.userId), kind);
+  if (req.params.key === 'overview' && kind && kind !== 'suit') {
+    const overview = overviewReport(s);
+    return res.json({
+      ...overview,
+      stages: overview.stages.filter(stage => !SUIT_ONLY_STAGES.has(stage.key)),
+      bottomPending: 0
+    });
+  }
   switch (req.params.key) {
     case 'overview': return res.json(overviewReport(s));
     case 'fabric-receipt': return res.json({ rows: fabricReport(s) });
