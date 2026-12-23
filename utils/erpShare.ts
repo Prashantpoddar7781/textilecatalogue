@@ -206,12 +206,18 @@ async function pdfFromElement(element: HTMLElement) {
       windowHeight: Math.max(element.scrollHeight, element.clientHeight),
       ignoreElements: node => {
         if (!(node instanceof HTMLElement)) return false;
+        // Keep the node being drawn, and every parent of it. The sale invoice
+        // sits in an off-screen box; dropping that box leaves html2canvas with
+        // nothing to find.
+        if (node === element || node.contains(element)) return false;
         if (node.dataset.erpShare != null || node.dataset.erpNoShare != null) return true;
-        if (node.matches('header, nav')) return true;
+        // The tax invoice uses <header class="head">. Only the ERP chrome is skipped.
+        if (node.matches('header, nav') && !element.contains(node)) return true;
         const style = window.getComputedStyle(node);
         return (style.position === 'fixed' || style.position === 'sticky') && !node.closest('main, table');
       }
     });
+    if (!canvas.width || !canvas.height) throw new Error('Could not draw this page.');
     return canvasToPdf(canvas);
   } finally {
     clipped.forEach((node, index) => { node.style.cssText = previous[index]; });
@@ -222,7 +228,8 @@ async function pdfFromSaleBill(input: SaleBillPrintInput) {
   const built = saleBillPrintParts(input);
   const host = document.createElement('div');
   host.id = 'stationery-preview';
-  host.style.cssText = 'position:fixed;left:-12000px;top:0;width:210mm;background:#fff;z-index:-1;';
+  // Absolute, not fixed: a fixed off-screen box was dropped from the PDF capture.
+  host.style.cssText = 'position:absolute;left:-12000px;top:0;width:210mm;background:#fff;';
   host.innerHTML = `<style>${built.pageCss}</style>${built.html}`;
   document.body.appendChild(host);
   try {

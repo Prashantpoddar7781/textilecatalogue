@@ -25,7 +25,7 @@ export const ErpShareButtons: React.FC = () => {
         setNote(`PDF downloaded. WhatsApp opened — attach ${doc.fileName}.`);
       }
     } catch (err: any) {
-      setNote(err.message || 'Could not share this page.');
+      setNote((err && err.message) || String(err || '') || 'Could not share this page.');
     } finally {
       setBusy(null);
       window.setTimeout(() => setNote(''), 8000);
