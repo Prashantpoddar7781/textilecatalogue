@@ -2694,6 +2694,8 @@ const ofFlow = (path: string) => `${path}${path.includes('?') ? '&' : '?'}kind=$
 
 export const stockFlowApi = {
   meta: () => request<StockFlowMeta>('/stock-flow/meta'),
+  shareInfo: () =>
+    request<{ company: { name: string; address: string; phone: string; gstin: string }; phones: Record<string, string> }>('/stock-flow/share-info'),
   uploadPhoto: (image: string) =>
     request<{ photo: FlowPhoto }>('/stock-flow/photos', { method: 'POST', body: json({ image }) }),
 

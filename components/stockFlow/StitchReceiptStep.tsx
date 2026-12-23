@@ -86,6 +86,7 @@ const StitchReceiptList: React.FC<{ onOpen: (id: string) => void; onNew: () => v
                 ? [{ label: 'To catalogue', value: String(row.designs.length - row.exportedCount), tone: 'amber' as const }]
                 : [{ label: 'In catalogue', value: 'all' }])
             ]}
+            share={{ step: 'stitch-receipt', id: row.id }}
             onOpen={() => onOpen(row.id)}
           />
         ))}
@@ -388,6 +389,7 @@ const StitchReceiptForm: React.FC<{
         label={saved ? 'Update receipt' : 'Save receipt'}
         onSave={save}
         onDelete={saved ? remove : undefined}
+        share={saved ? { step: 'stitch-receipt', id: saved.id } : null}
       />
       {picker}
       {askExport && (

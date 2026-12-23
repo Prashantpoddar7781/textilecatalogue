@@ -434,6 +434,34 @@ router.get('/meta', ...guard, handle(async (req, res) => {
   });
 }));
 
+/** Letterhead of the WhatsApp challan, and the mobile of each account to send it to. */
+router.get('/share-info', ...guard, handle(async (req, res) => {
+  const userId = req.user.userId;
+  const [user, profile, suppliers, customers] = await Promise.all([
+    prisma.user.findUnique({ where: { id: userId }, select: { firmName: true, name: true } }),
+    prisma.businessProfile.findUnique({ where: { userId } }),
+    prisma.supplier.findMany({ where: { userId, mobileNumber: { not: null } }, select: { name: true, mobileNumber: true }, take: 5000 }),
+    prisma.customer.findMany({ where: { userId, mobileNumber: { not: null } }, select: { organizationName: true, mobileNumber: true }, take: 5000 })
+  ]);
+  const phones = {};
+  const add = (name, mobile) => {
+    const key = String(name || '').trim().replace(/\s+/g, ' ').toUpperCase();
+    const digits = String(mobile || '').replace(/\D/g, '');
+    if (key && digits.length >= 10 && !phones[key]) phones[key] = digits;
+  };
+  for (const row of suppliers) add(row.name, row.mobileNumber);
+  for (const row of customers) add(row.organizationName, row.mobileNumber);
+  res.json({
+    company: {
+      name: profile?.tradeName || profile?.legalName || user?.firmName || user?.name || '',
+      address: [profile?.addressLine1, profile?.addressLine2, profile?.city, profile?.pincode].filter(Boolean).join(', '),
+      phone: profile?.mobileNumber || profile?.phone || '',
+      gstin: profile?.gstNumber || ''
+    },
+    phones
+  });
+}));
+
 // ---------- step 1: fabric purchase ----------
 
 function cleanPurchaseLines(raw, kind) {

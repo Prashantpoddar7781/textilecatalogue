@@ -334,6 +334,69 @@ public class ThreadXNativePlugin extends Plugin {
         }
     }
 
+    /** Opens that number's WhatsApp chat with the images and the caption already attached. */
+    @PluginMethod
+    public void sendWhatsApp(PluginCall call) {
+        String phone = call.getString("phone", "");
+        String text = call.getString("text", "");
+        String digits = phone == null ? "" : phone.replaceAll("[^0-9]", "");
+        JSArray dataUrls = call.getArray("dataUrls");
+
+        try {
+            ArrayList<Uri> uris = new ArrayList<>();
+            if (dataUrls != null) {
+                for (int i = 0; i < dataUrls.length(); i++) {
+                    byte[] bytes = decodeDataUrl(dataUrls.getString(i));
+                    if (bytes == null) continue;
+                    File file = new File(getContext().getCacheDir(), "challan_" + System.currentTimeMillis() + "_" + i + ".jpg");
+                    try (FileOutputStream output = new FileOutputStream(file)) {
+                        output.write(bytes);
+                    }
+                    uris.add(FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", file));
+                }
+            }
+
+            if (uris.isEmpty()) {
+                String url = "https://api.whatsapp.com/send?" + (digits.isEmpty() ? "" : "phone=" + digits + "&") + "text=" + Uri.encode(text);
+                getActivity().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                call.resolve();
+                return;
+            }
+
+            Intent intent;
+            if (uris.size() == 1) {
+                intent = new Intent(Intent.ACTION_SEND);
+                intent.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+            } else {
+                intent = new Intent(Intent.ACTION_SEND_MULTIPLE);
+                intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+            }
+            intent.setType("image/jpeg");
+            if (text != null && !text.isEmpty()) intent.putExtra(Intent.EXTRA_TEXT, text);
+            if (!digits.isEmpty()) intent.putExtra("jid", digits + "@s.whatsapp.net");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            ClipData clipData = ClipData.newUri(getContext().getContentResolver(), "images", uris.get(0));
+            for (int i = 1; i < uris.size(); i++) clipData.addItem(new ClipData.Item(uris.get(i)));
+            intent.setClipData(clipData);
+
+            for (String pkg : new String[] { "com.whatsapp", "com.whatsapp.w4b" }) {
+                try {
+                    intent.setPackage(pkg);
+                    getActivity().startActivity(intent);
+                    call.resolve();
+                    return;
+                } catch (android.content.ActivityNotFoundException ignored) {
+                    // try the next WhatsApp
+                }
+            }
+            intent.setPackage(null);
+            getActivity().startActivity(Intent.createChooser(intent, "Send challan"));
+            call.resolve();
+        } catch (Exception error) {
+            call.reject("Could not open WhatsApp", error);
+        }
+    }
+
     @PluginMethod
     public void shareFile(PluginCall call) {
         String dataUrl = call.getString("dataUrl");

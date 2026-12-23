@@ -130,6 +130,7 @@ const GreyList: React.FC<{ onOpen: (id: string) => void; onNew: () => void }> = 
                 ? [{ label: 'Not sent', value: `${flowQty(row.pendingMtrs)} m`, tone: 'amber' as const }]
                 : [{ label: 'Sent to mill', value: 'all' }])
             ]}
+            share={{ step: 'grey', id: row.id }}
             onOpen={() => onOpen(row.id)}
           />
         ))}
@@ -226,7 +227,8 @@ const GreyForm: React.FC<{ editId: string | null; meta: StockFlowMeta | null; on
       <Card title="Remark">
         <textarea className={`${inputClass} min-h-[72px]`} value={remark} onChange={event => setRemark(event.target.value)} />
       </Card>
-      <SaveBar saving={saving} deleting={deleting} label={editId ? 'Update grey' : 'Save grey'} onSave={save} onDelete={editId ? remove : undefined} />
+      <SaveBar saving={saving} deleting={deleting} label={editId ? 'Update grey' : 'Save grey'} onSave={save} onDelete={editId ? remove : undefined}
+        share={editId ? { step: 'grey', id: editId } : null} />
     </>
   );
 };
@@ -279,6 +281,7 @@ const MillList: React.FC<{ onOpen: (id: string) => void; onNew: () => void }> = 
                 ? [{ label: 'Not cut', value: `${flowQty(row.pendingMtrs)} m`, tone: 'amber' as const }]
                 : [{ label: 'Cut', value: 'all' }])
             ]}
+            share={{ step: 'mill', id: row.id }}
             onOpen={() => onOpen(row.id)}
           />
         ))}
@@ -473,7 +476,8 @@ const MillForm: React.FC<{
           </p>
         </Card>
       )}
-      <SaveBar saving={saving} deleting={deleting} label={editId ? 'Update mill receipt' : 'Save mill receipt'} onSave={save} onDelete={editId ? remove : undefined} />
+      <SaveBar saving={saving} deleting={deleting} label={editId ? 'Update mill receipt' : 'Save mill receipt'} onSave={save} onDelete={editId ? remove : undefined}
+        share={editId ? { step: 'mill', id: editId } : null} />
       {picker}
     </>
   );
@@ -529,6 +533,7 @@ const CuttingList: React.FC<{ onOpen: (id: string) => void; onNew: () => void }>
               { label: row.flowKind === 'suit-mill' ? 'Per suit' : 'Per saree', value: flowMoney(row.costPerSaree), tone: 'teal' },
               ...(row.jobAvailablePcs > 0 ? [{ label: 'To job work', value: flowQty(row.jobAvailablePcs), tone: 'amber' as const }] : [])
             ]}
+            share={{ step: 'cutting', id: row.id }}
             onOpen={() => onOpen(row.id)}
           />
         ))}
@@ -758,7 +763,8 @@ const CuttingForm: React.FC<{
           )}
         </Card>
       )}
-      <SaveBar saving={saving} deleting={deleting} label={editId ? 'Update cutting' : 'Save cutting'} onSave={save} onDelete={editId ? remove : undefined} />
+      <SaveBar saving={saving} deleting={deleting} label={editId ? 'Update cutting' : 'Save cutting'} onSave={save} onDelete={editId ? remove : undefined}
+        share={editId ? { step: 'cutting', id: editId } : null} />
       {picker}
     </>
   );
@@ -1067,7 +1073,8 @@ const SuitCuttingForm: React.FC<{
           )}
         </Card>
       )}
-      <SaveBar saving={saving} deleting={deleting} label={editId ? 'Update cutting' : 'Save cutting'} onSave={save} onDelete={editId ? remove : undefined} />
+      <SaveBar saving={saving} deleting={deleting} label={editId ? 'Update cutting' : 'Save cutting'} onSave={save} onDelete={editId ? remove : undefined}
+        share={editId ? { step: 'cutting', id: editId } : null} />
       {picker}
     </>
   );

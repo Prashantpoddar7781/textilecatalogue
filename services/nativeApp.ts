@@ -12,6 +12,7 @@ interface ThreadXNativePlugin {
   takePhoto(): Promise<{ dataUrl?: string; mimeType?: string; cancelled?: boolean }>;
   openWhatsAppWithText(options: { text: string }): Promise<void>;
   shareImages(options: { dataUrls: string[] }): Promise<void>;
+  sendWhatsApp(options: { phone: string; text: string; dataUrls: string[] }): Promise<void>;
   shareFile(options: { dataUrl: string; fileName: string; mimeType?: string }): Promise<void>;
   saveImageToDownloads(options: {
     dataUrl: string;
@@ -48,6 +49,20 @@ export const openWhatsAppWithTextNative = async (text: string): Promise<void> =>
 
 export const shareImagesNative = async (dataUrls: string[]): Promise<void> => {
   await ThreadXNative.shareImages({ dataUrls });
+};
+
+/**
+ * Opens that number's WhatsApp chat with the images and caption attached.
+ * An app built before this method falls back to the share sheet (the caption is then not attached).
+ */
+export const sendWhatsAppNative = async (phone: string, text: string, dataUrls: string[]): Promise<void> => {
+  try {
+    await ThreadXNative.sendWhatsApp({ phone, text, dataUrls });
+  } catch (error: any) {
+    if (!/not implemented|UNIMPLEMENTED/i.test(String(error?.code || error?.message || ''))) throw error;
+    if (dataUrls.length) await ThreadXNative.shareImages({ dataUrls });
+    else await openWhatsAppWithTextNative(text);
+  }
 };
 
 /** Peek a gallery Share image that launched the app (cold start). */

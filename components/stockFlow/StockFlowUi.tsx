@@ -18,6 +18,8 @@ import {
 } from '../../utils/stockFlowCost';
 import { ErpSession } from '../../types';
 import { ErpTopMenu } from '../ErpTopMenu';
+import type { ChallanStep } from '../../utils/stockFlowChallan';
+import { WhatsAppChallanButton } from './WhatsAppChallan';
 
 export type FlowStep =
   | 'purchase'
@@ -339,15 +341,20 @@ export const NameList: React.FC<{ id: string; names: string[] }> = ({ id, names 
   </datalist>
 );
 
+/** A saved entry of a step that sends a challan (not photo send, photo receipt or packing). */
+export type ChallanShare = { step: ChallanStep; id: string };
+
 export const SaveBar: React.FC<{
   saving: boolean;
   label: string;
   onSave: () => void;
   onDelete?: () => void;
   deleting?: boolean;
-}> = ({ saving, label, onSave, onDelete, deleting }) => (
+  share?: ChallanShare | null;
+}> = ({ saving, label, onSave, onDelete, deleting, share }) => (
   <div className="fixed inset-x-0 bottom-0 z-30 border-t bg-white/95 px-3 py-3 backdrop-blur safe-area-bottom">
     <div className="mx-auto flex max-w-3xl gap-2">
+      {share && <WhatsAppChallanButton step={share.step} id={share.id} large />}
       {onDelete && (
         <button
           type="button"
@@ -585,33 +592,37 @@ export const ListRow: React.FC<{
   subtitle: string;
   stats: Array<{ label: string; value: string; tone?: 'amber' | 'teal' }>;
   onOpen: () => void;
-}> = ({ thumb, title, subtitle, stats, onOpen }) => (
-  <button
-    type="button"
-    onClick={onOpen}
-    className="flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-sm active:bg-teal-50"
-  >
-    <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-slate-100">
-      {thumb && <img src={thumb} alt="" className="h-full w-full object-cover" />}
-    </div>
-    <div className="min-w-0 flex-1">
-      <p className="truncate text-sm font-black text-slate-900">{title}</p>
-      <p className="truncate text-xs font-semibold text-slate-500">{subtitle}</p>
-      <div className="mt-1 flex flex-wrap gap-1">
-        {stats.map(stat => (
-          <span
-            key={stat.label}
-            className={`rounded-full px-2 py-0.5 text-[11px] font-black ${
-              stat.tone === 'amber' ? 'bg-amber-50 text-amber-800' : stat.tone === 'teal' ? 'bg-teal-50 text-teal-800' : 'bg-slate-100 text-slate-700'
-            }`}
-          >
-            {stat.label} {stat.value}
-          </span>
-        ))}
+  share?: ChallanShare;
+}> = ({ thumb, title, subtitle, stats, onOpen, share }) => (
+  <div className="flex w-full items-center gap-2 rounded-2xl border border-slate-200 bg-white pr-2 shadow-sm">
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl p-3 text-left active:bg-teal-50"
+    >
+      <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-slate-100">
+        {thumb && <img src={thumb} alt="" className="h-full w-full object-cover" />}
       </div>
-    </div>
-    <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
-  </button>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-black text-slate-900">{title}</p>
+        <p className="truncate text-xs font-semibold text-slate-500">{subtitle}</p>
+        <div className="mt-1 flex flex-wrap gap-1">
+          {stats.map(stat => (
+            <span
+              key={stat.label}
+              className={`rounded-full px-2 py-0.5 text-[11px] font-black ${
+                stat.tone === 'amber' ? 'bg-amber-50 text-amber-800' : stat.tone === 'teal' ? 'bg-teal-50 text-teal-800' : 'bg-slate-100 text-slate-700'
+              }`}
+            >
+              {stat.label} {stat.value}
+            </span>
+          ))}
+        </div>
+      </div>
+      {!share && <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />}
+    </button>
+    {share && <WhatsAppChallanButton step={share.step} id={share.id} />}
+  </div>
 );
 
 export const ListHeader: React.FC<{

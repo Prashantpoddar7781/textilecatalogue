@@ -91,6 +91,7 @@ const ReceiptList: React.FC<{ onOpen: (id: string) => void; onNew: () => void }>
               { label: 'Per pc', value: flowMoney(row.perPieceCost), tone: 'teal' },
               ...(row.dupattaPendingPcs > 0 ? [{ label: 'Dupatta to dye', value: flowQty(row.dupattaPendingPcs), tone: 'amber' as const }] : [])
             ]}
+            share={{ step: 'receipt', id: row.id }}
             onOpen={() => onOpen(row.id)}
           />
         ))}
@@ -391,6 +392,7 @@ const ReceiptForm: React.FC<{
           label={editId ? 'Update receipt' : 'Save receipt'}
           onSave={save}
           onDelete={editId ? remove : undefined}
+          share={editId ? { step: 'receipt', id: editId } : null}
         />
       )}
       {picker}

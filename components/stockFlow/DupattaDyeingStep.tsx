@@ -96,6 +96,7 @@ const DyeingList: React.FC<{ onOpen: (id: string) => void; onNew: () => void }> 
               { label: 'Per dupatta', value: flowMoney(row.perDupattaCharge) },
               { label: 'Suit', value: flowMoney(row.totalPerSuit), tone: 'teal' }
             ]}
+            share={{ step: 'dyeing', id: row.id }}
             onOpen={() => onOpen(row.id)}
           />
         ))}
@@ -395,6 +396,7 @@ const DyeingForm: React.FC<{
         label={editId ? 'Update dyeing' : 'Save dyeing'}
         onSave={save}
         onDelete={editId ? remove : undefined}
+        share={editId ? { step: 'dyeing', id: editId } : null}
       />
       {picker}
     </>

@@ -95,6 +95,7 @@ const StitchingList: React.FC<{ onOpen: (id: string) => void; onNew: () => void 
               ...(row.pendingPcs > 0 ? [{ label: 'Pending', value: flowQty(row.pendingPcs), tone: 'amber' as const }] : [{ label: 'Received', value: 'all' }]),
               { label: 'Amount', value: flowMoney(row.stitchAmount), tone: 'teal' }
             ]}
+            share={{ step: 'stitching', id: row.id }}
             onOpen={() => onOpen(row.id)}
           />
         ))}
@@ -450,6 +451,7 @@ const StitchingForm: React.FC<{ editId: string | null; meta: StockFlowMeta | nul
         label={editId ? 'Update stitching' : 'Save stitching'}
         onSave={save}
         onDelete={editId ? remove : undefined}
+        share={editId ? { step: 'stitching', id: editId } : null}
       />
       {picking && <DesignStockSheet rows={stockRows} taken={taken} onAdd={addDesigns} onClose={() => setPicking(false)} />}
     </>

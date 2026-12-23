@@ -147,6 +147,7 @@ const PurchaseList: React.FC<{ onOpen: (id: string) => void; onNew: () => void }
               { label: 'Ordered', value: flowQty(row.orderedPcs) },
               ...(row.pendingPcs > 0 ? [{ label: 'Pending', value: flowQty(row.pendingPcs), tone: 'amber' as const }] : [{ label: 'Received', value: 'all' }])
             ]}
+            share={{ step: 'purchase', id: row.id }}
             onOpen={() => onOpen(row.id)}
           />
         ))}
@@ -477,6 +478,7 @@ const PurchaseForm: React.FC<{ editId: string | null; meta: StockFlowMeta | null
           label={editId ? 'Update challan' : 'Save challan'}
           onSave={save}
           onDelete={editId ? remove : undefined}
+          share={editId ? { step: 'purchase', id: editId } : null}
         />
       )}
     </>

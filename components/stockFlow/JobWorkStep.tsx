@@ -98,6 +98,7 @@ const JobList: React.FC<{ onOpen: (id: string) => void; onNew: () => void }> = (
               ...(row.totalPcs - row.programPcs > 0 ? [{ label: 'No program', value: flowQty(row.totalPcs - row.programPcs), tone: 'amber' as const }] : []),
               { label: 'Cost till now', value: flowMoney(row.carriedCost), tone: 'teal' }
             ]}
+            share={{ step: 'job-work', id: row.id }}
             onOpen={() => onOpen(row.id)}
           />
         ))}
@@ -541,6 +542,7 @@ const JobForm: React.FC<{
         label={editId ? 'Update job work' : 'Save job work'}
         onSave={save}
         onDelete={editId ? remove : undefined}
+        share={editId ? { step: 'job-work', id: editId } : null}
       />
       {picker}
     </>
