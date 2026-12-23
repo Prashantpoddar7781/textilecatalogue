@@ -873,6 +873,33 @@ export async function challanPng(dataUrl: string): Promise<Blob> {
   return new Promise((resolve, reject) => canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error('Could not copy the challan.'))), 'image/png'));
 }
 
+export const challanFile = (image: string, fileName: string) => dataUrlToFile(image, fileName);
+
+/** The browser can hand an image to the system share window (Windows: WhatsApp desktop and others). */
+export function canShareFiles(file: File | null) {
+  const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean };
+  try {
+    return Boolean(file && nav.share && nav.canShare?.({ files: [file] }));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Computer: opens the system share window with the challan image attached; the contact is
+ * picked in WhatsApp. The caption is also copied, in case the app keeps only the image.
+ * Call it straight from the click (no await before it).
+ */
+export function shareChallanDesktop(file: File, text: string): Promise<'shared' | 'cancelled'> {
+  navigator.clipboard?.writeText?.(text).catch(() => undefined);
+  return navigator.share({ files: [file], text })
+    .then(() => 'shared' as const)
+    .catch((error: any) => {
+      if (error?.name === 'AbortError') return 'cancelled' as const;
+      throw error;
+    });
+}
+
 export const waChatUrl = (phone: string, text: string) =>
   phone ? `https://wa.me/${phone}?text=${encodeURIComponent(text)}` : `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
 

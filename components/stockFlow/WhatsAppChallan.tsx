@@ -5,6 +5,8 @@ import {
   ChallanSource,
   ChallanStep,
   ShareCompany,
+  canShareFiles,
+  challanFile,
   challanPng,
   challanText,
   isDesktopWeb,
@@ -16,6 +18,7 @@ import {
   renderChallanImage,
   sendChallan,
   sendChallanDesktop,
+  shareChallanDesktop,
   waChatUrl,
   waNumber
 } from '../../utils/stockFlowChallan';
@@ -48,7 +51,7 @@ export const WhatsAppChallanButton: React.FC<{ step: ChallanStep; id: string; la
   );
 };
 
-type Prepared = { party: string; image: string; text: string; fileName: string; png: Blob | null };
+type Prepared = { party: string; image: string; text: string; fileName: string; png: Blob | null; file: File | null };
 
 /**
  * Number and send. The challan is drawn while the number is chosen, so Send
@@ -56,6 +59,8 @@ type Prepared = { party: string; image: string; text: string; fileName: string; 
  */
 const WhatsAppChallanSheet: React.FC<{ step: ChallanStep; id: string; onClose: () => void }> = ({ step, id, onClose }) => {
   const desktop = useMemo(isDesktopWeb, []);
+  /** Computer with a system share window: the contact is picked in WhatsApp, so no number is asked. */
+  const shareWindow = useMemo(() => desktop && canShareFiles(new File(['x'], 'challan.jpg', { type: 'image/jpeg' })), [desktop]);
   const [source, setSource] = useState<ChallanSource | null>(null);
   const [company, setCompany] = useState<ShareCompany | null>(null);
   const [phones, setPhones] = useState<Record<string, string>>({});
@@ -101,7 +106,8 @@ const WhatsAppChallanSheet: React.FC<{ step: ChallanStep; id: string; onClose: (
         image,
         text: challanText(challan, company),
         fileName,
-        png: desktop ? await challanPng(image).catch(() => null) : null
+        png: desktop && !shareWindow ? await challanPng(image).catch(() => null) : null,
+        file: shareWindow ? challanFile(image, fileName) : null
       }));
       promise.then(result => { if (job.current?.party === result.party) setReady(result); }).catch(() => undefined);
       job.current = { party: forParty, promise };
@@ -124,14 +130,38 @@ const WhatsAppChallanSheet: React.FC<{ step: ChallanStep; id: string; onClose: (
     if (known) setNumber(known);
   };
 
+  const share = async (file: File, text: string) => {
+    try {
+      if (await shareChallanDesktop(file, text) === 'shared') onClose();
+    } catch (err: any) {
+      setError(err.message || 'Could not open the share window.');
+    }
+  };
+
   const send = async () => {
+    setError('');
+    const current = ready?.party === party ? ready : null;
+    if (shareWindow) {
+      if (current?.file) {
+        void share(current.file, current.text);
+        return;
+      }
+      const pending = prepare(party);
+      if (!pending) return;
+      setSending(true);
+      try {
+        const result = await pending;
+        if (result.file) await share(result.file, result.text);
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
     const phone = waNumber(number);
     if (phone && phone.length < 11) {
       setError('Type the full WhatsApp number.');
       return;
     }
-    setError('');
-    const current = ready?.party === party ? ready : null;
     if (desktop && current) {
       if (phone) rememberNumber(party || source?.parties[0] || '', phone);
       const how = await sendChallanDesktop(phone, current.text, current.png, current.image, current.fileName);
@@ -209,7 +239,7 @@ const WhatsAppChallanSheet: React.FC<{ step: ChallanStep; id: string; onClose: (
                 </div>
               )}
               {parties.length === 1 && <p className="text-sm font-bold text-slate-700">To <b>{parties[0]}</b></p>}
-              <label className="block">
+              {!shareWindow && <label className="block">
                 <span className="mb-1 block text-[11px] font-black uppercase tracking-wide text-slate-500">WhatsApp number</span>
                 <input
                   ref={inputRef}
@@ -222,8 +252,8 @@ const WhatsAppChallanSheet: React.FC<{ step: ChallanStep; id: string; onClose: (
                   onChange={event => setNumber(event.target.value.replace(/[^\d+ ]/g, ''))}
                   onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); if (!waiting) void send(); } }}
                 />
-              </label>
-              {recent.length > 0 && (
+              </label>}
+              {!shareWindow && recent.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
                   {recent.map(row => (
                     <button key={row} type="button" onClick={() => setNumber(row)} className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold tabular-nums text-slate-700">
@@ -232,7 +262,12 @@ const WhatsAppChallanSheet: React.FC<{ step: ChallanStep; id: string; onClose: (
                   ))}
                 </div>
               )}
-              {desktop && (
+              {shareWindow ? (
+                <p className="text-xs font-semibold text-slate-500">
+                  Send opens the Windows share window with the challan attached. Choose WhatsApp, then the contact.
+                  The challan text is also copied: if WhatsApp sends only the image, press Ctrl+V in the caption.
+                </p>
+              ) : desktop && (
                 <p className="text-xs font-semibold text-slate-500">
                   On a computer the image is copied and the chat opens with the text; press Ctrl+V in the chat to add the image.
                 </p>
