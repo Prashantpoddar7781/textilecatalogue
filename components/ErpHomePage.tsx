@@ -1,5 +1,5 @@
 import React from 'react';
-import { Banknote, BookOpen, Camera, Boxes, Calculator, FileText, Layers, NotebookPen, Package, PackageCheck, ReceiptText, Truck } from 'lucide-react';
+import { Banknote, BookOpen, Camera, Boxes, Calculator, FileText, Layers, NotebookPen, Package, PackageCheck, Printer, ReceiptText, Truck } from 'lucide-react';
 import { accessLevelLabel } from '../services/erpSession';
 import { ErpSession } from '../types';
 import { ErpTopMenu } from './ErpTopMenu';
@@ -56,6 +56,13 @@ const sections: Array<{ title: string; description: string; icon: typeof FileTex
     description: 'Ledger-only JV for salary, round-off and non-GST expenses. Settle from bank Type JOURNAL / Unadj.',
     icon: BookOpen,
     href: '/erp/journal',
+    status: 'Ready'
+  },
+  {
+    title: 'Bills / Vouchers Printing',
+    description: 'Print any sale bill, purchase bill, journal, bank voucher or note. Pick the series and the serial range, for example Finish Sales 1 to 10.',
+    icon: Printer,
+    href: '/erp/print',
     status: 'Ready'
   },
   {

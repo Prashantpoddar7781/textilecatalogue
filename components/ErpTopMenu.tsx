@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, BookOpen, Building2, Calculator, ChevronDown, FileBarChart, FileText, Layers, LogOut, Package, PackageCheck, RotateCcw } from 'lucide-react';
+import { ArrowLeft, BookOpen, Building2, Calculator, ChevronDown, FileBarChart, FileText, Layers, LogOut, Package, PackageCheck, Printer, RotateCcw } from 'lucide-react';
 import { clearErpSession, hasCompleteErpAccess } from '../services/erpSession';
 import { ErpSession } from '../types';
 import { resolveErpBack } from '../utils/erpBack';
@@ -510,6 +510,15 @@ export const ErpTopMenu: React.FC<Props> = ({
               </div>
             )}
           </div>
+
+          <button
+            type="button"
+            onClick={() => { window.location.href = '/erp/print'; }}
+            className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-black uppercase tracking-wide text-gray-700 hover:bg-gray-100"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            Printing
+          </button>
 
           <div className="relative">
             <button

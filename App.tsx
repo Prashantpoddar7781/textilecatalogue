@@ -62,6 +62,7 @@ import { CreditDebitNotePage } from './components/CreditDebitNotePage';
 import { TdsNotePage } from './components/TdsNotePage';
 import { PurchaseGoods194qPage } from './components/PurchaseGoods194qPage';
 import { JournalVoucherPage } from './components/JournalVoucherPage';
+import { ErpPrintPage } from './components/ErpPrintPage';
 import { parseNoteTypeFromPath } from './constants/creditDebitNoteTypes';
 import { BankEntriesPage } from './components/BankEntriesPage';
 import { BankReconciliationPage } from './components/BankReconciliationPage';
@@ -186,6 +187,7 @@ const App: React.FC = () => {
   const erpNotesHubMatch = pathname.match(/^\/erp\/notes\/?$/);
   const erpNotesMatch = pathname.match(/^\/erp\/notes\/([^/]+)\/?$/);
   const erpJournalMatch = pathname.match(/^\/erp\/journal\/?$/);
+  const erpPrintMatch = pathname.match(/^\/erp\/print\/?$/);
   const erpEwayMatch = pathname.match(/^\/erp\/eway\/?$/);
   const erpEinvoiceMatch = pathname.match(/^\/erp\/einvoice\/?$/);
   const erpLrEntryMatch = pathname.match(/^\/erp\/lr-entry\/?$/);
@@ -203,7 +205,7 @@ const App: React.FC = () => {
     || erpOutstandingReportMatch
     || erpPurchaseGoods194qMatch
     || erpBillOutstandingReportMatch
-    || erpNotesHubMatch || erpNotesMatch || erpJournalMatch || erpEwayMatch || erpEinvoiceMatch || erpLrEntryMatch || erpCommissionMatch || erpCommissionReportMatch || supplierLedgerMatch
+    || erpNotesHubMatch || erpNotesMatch || erpJournalMatch || erpPrintMatch || erpEwayMatch || erpEinvoiceMatch || erpLrEntryMatch || erpCommissionMatch || erpCommissionReportMatch || supplierLedgerMatch
   );
   const shareStatsMatch = pathname.match(/^\/share-stats\/?$/);
   const reportsMatch = pathname.match(/^\/reports\/?$/);
@@ -1471,6 +1473,15 @@ const App: React.FC = () => {
   if (erpJournalMatch) {
     return (
       <JournalVoucherPage
+        erpSession={erpSession}
+        onBack={() => { window.location.href = '/erp'; }}
+      />
+    );
+  }
+
+  if (erpPrintMatch) {
+    return (
+      <ErpPrintPage
         erpSession={erpSession}
         onBack={() => { window.location.href = '/erp'; }}
       />

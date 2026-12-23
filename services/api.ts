@@ -2880,5 +2880,45 @@ export interface SubscriptionInvoice {
   createdAt: string;
 }
 
+export const printApi = {
+  series: () => request<{
+    series: Array<{
+      series: string;
+      seriesCode: string;
+      billingForm: string | null;
+      gstDocumentType: string | null;
+      billSuffix: string | null;
+      kind: string;
+      title: string;
+    }>;
+  }>('/print/series'),
+  range: (query: { series: string; from: string; to: string; year?: string }) => {
+    const params = new URLSearchParams({
+      series: query.series,
+      from: query.from,
+      to: query.to,
+      ...(query.year ? { year: query.year } : {})
+    });
+    return request<{
+      series: string;
+      from: number;
+      to: number;
+      year: string;
+      rows: Array<{ id: string; printedNo: string; date: string; partyName: string; amount: number; editPath: string }>;
+      missing: number[];
+    }>(`/print/range?${params.toString()}`);
+  },
+  documents: (query: { series: string; from: string; to: string; year?: string; ids?: string[] }) => {
+    const params = new URLSearchParams({
+      series: query.series,
+      from: query.from,
+      to: query.to,
+      ...(query.year ? { year: query.year } : {}),
+      ...(query.ids?.length ? { ids: query.ids.join(',') } : {})
+    });
+    return request<{ documents: any[]; company: Record<string, string> }>(`/print/documents?${params.toString()}`);
+  }
+};
+
 export { ApiError };
 

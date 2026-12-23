@@ -248,6 +248,18 @@ export function openSaleBillPrint(input: SaleBillPrintInput) {
   return mountPreview(`Sale bill ${input.billNo || ''}`.trim(), built.html, built.pageCss, 'A new tab opens · A4 · Actual size · margins None');
 }
 
+/** One print window for a serial range. Each page is already an Empire sheet. */
+export function openPrintPages(title: string, pages: string[], pageCss: string, hint = 'A4 · Actual size · margins None') {
+  const markup = pages.map((page, index) => (
+    `<div class="print-page${index < pages.length - 1 ? ' break' : ''}">${page}</div>`
+  )).join('');
+  const css = `${pageCss}
+    #stationery-preview .print-page.break { break-after: page; page-break-after: always; }
+    @media print { #stationery-preview .print-page.break { break-after: page; page-break-after: always; } }
+  `;
+  return mountPreview(title, markup, css, hint);
+}
+
 function buildSaleBillPrint(input: SaleBillPrintInput) {
   const cityLine = [input.city, input.pincode].filter(Boolean).join('-');
   const buyerPlace = [cityLine, input.state].filter(Boolean).join(', ');

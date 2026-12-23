@@ -34,6 +34,7 @@ import einvoiceRoutes from './routes/einvoices.js';
 import commissionRoutes from './routes/commissions.js';
 import cuttingCostRoutes from './routes/cuttingCosts.js';
 import voucherLookupRoutes from './routes/voucherLookup.js';
+import printVoucherRoutes from './routes/printVouchers.js';
 import stockRoutes from './routes/stock.js';
 import gstRoutes from './routes/gst.js';
 import photoEntryRoutes from './routes/photoEntry.js';
@@ -171,6 +172,7 @@ try {
   app.use('/api/commissions', commissionRoutes);
   app.use('/api/cutting-costs', cuttingCostRoutes);
   app.use('/api/vouchers', voucherLookupRoutes);
+  app.use('/api/print', printVoucherRoutes);
   app.use('/api/stock', stockRoutes);
   app.use('/api/gst', gstRoutes);
   app.use('/api/photo-entry', photoEntryRoutes);
