@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AccountNameField, accountOptionsFromNames, partyAccountOptions } from './AccountNameField';
 import { BillDiscountFields } from './BillDiscountFields';
 import { Loader2, Plus, Trash2 } from 'lucide-react';
-import { bankEntriesApi, purchasesApi } from '../services/api';
+import { bankEntriesApi, erpMastersApi, purchasesApi } from '../services/api';
 import { AccountParty, ErpSession, PurchaseBill, SalesItemMaster, SalesLineItem, Supplier } from '../types';
 import {
   DEFAULT_EXPENSE_TRANSACTION_TYPE,
@@ -163,6 +163,7 @@ export const ErpExpensesPage: React.FC<Props> = ({ onBack, erpSession }) => {
   const [station, setStation] = useState('');
   const [brokerName, setBrokerName] = useState('');
   const [transportName, setTransportName] = useState('');
+  const [transportRows, setTransportRows] = useState<Array<Record<string, unknown>>>([]);
   const [vehicleNo, setVehicleNo] = useState('');
   const [lrNo, setLrNo] = useState('');
   const [supplierBillNo, setSupplierBillNo] = useState('');
@@ -243,6 +244,9 @@ export const ErpExpensesPage: React.FC<Props> = ({ onBack, erpSession }) => {
   useEffect(() => {
     setVoucherInput(formatSeriesBillNumber(transactionType, typeBillNumber) || '');
   }, [transactionType, typeBillNumber]);
+  useEffect(() => {
+    erpMastersApi.list('transport').then(result => setTransportRows(result.rows || [])).catch(() => setTransportRows([]));
+  }, []);
   const gstDocumentType = getGstDocumentType(transactionType);
   const gstReturn = gstReturnSection(transactionType);
   const itcEligibility = getItcEligibility(transactionType);
@@ -818,7 +822,20 @@ export const ErpExpensesPage: React.FC<Props> = ({ onBack, erpSession }) => {
                   suggestedAccountType={postingPartyAccountType('PURCHASE (COMM)') || 'CREDITORS FOR BROKERAGE'}
                 />
               </label>
-              <label><span className={labelClass}>Transport</span><input className={inputClass} value={transportName} onChange={e => setTransportName(e.target.value)} /></label>
+              <label>
+                <span className={labelClass}>Transport</span>
+                <AccountNameField
+                  className={inputClass}
+                  value={transportName}
+                  options={transportRows.map(row => ({
+                    name: String(row.transport || ''),
+                    accountType: String(row.transportMode || ''),
+                    brokerName: String(row.transporterId || ''),
+                    address: String(row.mobile || row.phone1 || '')
+                  })).filter(row => row.name)}
+                  onChange={setTransportName}
+                />
+              </label>
               <label><span className={labelClass}>Bill no</span><input className={inputClass} value={supplierBillNo} onChange={e => setSupplierBillNo(e.target.value)} /></label>
               <label><span className={labelClass}>Ord/Ref</span><input className={inputClass} value={orderRef} onChange={e => setOrderRef(e.target.value)} placeholder="Order / reference" /></label>
               <label><span className={labelClass}>Date</span><input type="date" className={inputClass} value={billDate} onChange={e => setBillDate(e.target.value)} /></label>

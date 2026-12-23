@@ -169,6 +169,36 @@ export async function buildStockLedger(prisma, userId, options = {}) {
     ]);
 
   const movements = [];
+  const openingRows = await prisma.openingStock.findMany({
+    where: { userId },
+    orderBy: [{ asOfDate: 'asc' }, { itemName: 'asc' }]
+  });
+  for (const row of openingRows) {
+    const stockType = String(row.stockType || 'FINISH').trim().toUpperCase() || 'FINISH';
+    const pcs = roundMoney(row.pcs);
+    const mts = roundMoney(row.mts);
+    if (pcs === 0 && mts === 0) continue;
+    movements.push({
+      id: row.id,
+      source: 'opening_stock',
+      date: row.asOfDate,
+      stockType,
+      stockEffect: 1,
+      inferred: false,
+      direction: 'IN',
+      transactionType: 'OPENING STOCK',
+      voucherNo: '',
+      billNo: '',
+      partyName: '',
+      quality: row.itemName,
+      itemName: row.itemName,
+      pcs,
+      mts,
+      signedPcs: pcs,
+      signedMts: mts,
+      editPath: '/erp/masters/opening-stock'
+    });
+  }
 
   for (const row of greyPurchases) {
     pushMovement(movements, {
@@ -307,12 +337,20 @@ export async function buildStockLedger(prisma, userId, options = {}) {
     ? movements.filter(row => row.stockType === wantedType)
     : movements;
 
-  const inRange = typed.filter(row => {
-    const time = new Date(row.date).getTime();
-    if (fromDate && time < fromDate.getTime()) return false;
-    if (toDate && time > toDate.getTime()) return false;
-    return true;
-  });
+  const carriedOpening = fromDate
+    ? typed.filter(row => row.source === 'opening_stock' && new Date(row.date).getTime() < fromDate.getTime())
+      .map(row => ({ ...row, date: fromDate }))
+    : [];
+
+  const inRange = [
+    ...carriedOpening,
+    ...typed.filter(row => {
+      const time = new Date(row.date).getTime();
+      if (fromDate && time < fromDate.getTime()) return false;
+      if (toDate && time > toDate.getTime()) return false;
+      return true;
+    })
+  ];
 
   const runningByType = new Map();
   const withRunning = inRange.map(row => {

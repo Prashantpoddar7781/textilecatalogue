@@ -21,7 +21,7 @@ interface Props {
 
 type ReportKey =
   | 'gstr1' | 'b2b' | 'b2cl' | 'b2cs' | 'cdnr' | 'cdnur' | 'exemp' | 'hsnB2b' | 'hsnB2c' | 'docs'
-  | 'gstr3b' | 'gstr3bForm' | 'match' | 'problems';
+  | 'gstr3b' | 'gstr3bForm' | 'match' | 'problems' | 'itc04';
 
 const REPORT_GROUPS: Array<{ title: string; items: Array<{ key: ReportKey; label: string }> }> = [
   {
@@ -53,10 +53,14 @@ const REPORT_GROUPS: Array<{ title: string; items: Array<{ key: ReportKey; label
   {
     title: 'Checks',
     items: [{ key: 'problems', label: 'Invalid GSTINs / data entry problems' }]
+  },
+  {
+    title: 'Job work',
+    items: [{ key: 'itc04', label: 'ITC-04 goods sent and received' }]
   }
 ];
 
-const NOT_BUILT = ['GSTR-9 / 9C annual', 'ITC-04 job work', 'Advances (AT / ATADJ)', 'Exports (EXP)', 'RCM self invoice'];
+const NOT_BUILT = ['GSTR-9 / 9C annual', 'Advances (AT / ATADJ)', 'Exports (EXP)', 'RCM self invoice'];
 
 const GSTR1_KEYS: ReportKey[] = ['gstr1', 'b2b', 'b2cl', 'b2cs', 'cdnr', 'cdnur', 'exemp', 'hsnB2b', 'hsnB2c', 'docs'];
 
@@ -877,6 +881,85 @@ const ProblemTable: React.FC<{ title: string; rows: GstProblem[] }> = ({ title, 
   </Section>
 );
 
+function quarterOf(period: string) {
+  const [yearText, monthText] = period.split('-');
+  const year = Number(yearText);
+  const month = Number(monthText);
+  if (!year || !month) return { from: `${period}-01`, to: `${period}-28` };
+  const startMonth = month >= 4 && month <= 6 ? 4 : month >= 7 && month <= 9 ? 7 : month >= 10 ? 10 : 1;
+  const startYear = month <= 3 ? year : year;
+  const endMonth = startMonth + 2;
+  const last = new Date(startYear, endMonth, 0).getDate();
+  return {
+    from: `${startYear}-${String(startMonth).padStart(2, '0')}-01`,
+    to: `${startYear}-${String(endMonth).padStart(2, '0')}-${String(last).padStart(2, '0')}`
+  };
+}
+
+type Itc04Row = {
+  id: string;
+  date: string;
+  challanNo: string;
+  series: string;
+  jobWorker: string;
+  gstin: string;
+  goods: string;
+  hsn: string;
+  pcs: number;
+  mts: number;
+  originalChallan?: string;
+  editPath: string;
+};
+
+const Itc04View: React.FC<{ period: string }> = ({ period }) => {
+  const span = quarterOf(period);
+  const [data, setData] = useState<Awaited<ReturnType<typeof gstApi.getItc04>> | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    setData(null);
+    gstApi.getItc04(span.from, span.to).then(setData).catch(err => setError(err.message || 'Could not load ITC-04.'));
+  }, [period, span.from, span.to]);
+  if (error) return <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{error}</div>;
+  if (!data) return <div className="p-10 text-center"><Loader2 className="mx-auto h-6 w-6 animate-spin text-indigo-600" /></div>;
+  const table = (title: string, rows: Itc04Row[], received: boolean) => (
+    <Section title={title}>
+      <table className="w-full min-w-[980px] border-collapse text-xs">
+        <thead>
+          <tr>
+            {['Date', 'Challan', 'Series', 'Job worker', 'GSTIN', 'Goods', 'HSN', 'Pcs', 'Mtrs', ...(received ? ['Despatch'] : [])].map(h => (
+              <th key={h} className={thClass}>{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(row => (
+            <tr key={`${row.series}-${row.id}`} onClick={() => openEdit(row.editPath)} className="cursor-pointer hover:bg-indigo-50">
+              <td className={tdCenter}>{formatDate(row.date)}</td>
+              <td className={`${tdClass} font-bold`}>{row.challanNo || '-'}</td>
+              <td className={tdClass}>{row.series}</td>
+              <td className={tdClass}>{row.jobWorker}</td>
+              <td className={tdClass}>{row.gstin || '-'}</td>
+              <td className={tdClass}>{row.goods || '-'}</td>
+              <td className={tdClass}>{row.hsn || '-'}</td>
+              <td className={tdNum}>{qty(row.pcs)}</td>
+              <td className={tdNum}>{qty(row.mts)}</td>
+              {received ? <td className={tdClass}>{row.originalChallan || '-'}</td> : null}
+            </tr>
+          ))}
+          {!rows.length ? <EmptyRow cols={received ? 10 : 9} text="Nothing in this quarter." /> : null}
+        </tbody>
+      </table>
+    </Section>
+  );
+  return (
+    <>
+      <p className="mb-3 text-xs font-semibold text-slate-500">Quarter {formatDate(span.from)} to {formatDate(span.to)}. Table 4 is goods sent. Table 5A is goods received back.</p>
+      {table(`Table 4 · goods sent · ${qty(data.sentPcs)} pcs · ${qty(data.sentMts)} m`, data.sent, false)}
+      {table(`Table 5A · goods received · ${qty(data.receivedPcs)} pcs · ${qty(data.receivedMts)} m`, data.received, true)}
+    </>
+  );
+};
+
 const ProblemsView: React.FC<{ period: string }> = ({ period }) => {
   const [data, setData] = useState<{ invalidGstins: GstProblem[]; problems: GstProblem[] } | null>(null);
   const [error, setError] = useState('');
@@ -1021,6 +1104,7 @@ export const GstReportsPage: React.FC<Props> = ({ onBack, erpSession }) => {
             {!loading && report === 'gstr3bForm' && register && <Gstr3bFormView data={register} />}
             {report === 'match' && <MatchView period={period} />}
             {report === 'problems' && <ProblemsView period={period} />}
+            {report === 'itc04' && <Itc04View period={period} />}
           </div>
         </div>
       </main>

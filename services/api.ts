@@ -1557,6 +1557,47 @@ export const creditDebitNotesApi = {
   }
 };
 
+export const erpMastersApi = {
+  list: (kind: 'haste' | 'transport' | 'labels' | 'opening-stock') =>
+    request<{ rows: Array<Record<string, unknown>> }>(`/erp-masters/${kind}`),
+  create: (kind: 'haste' | 'transport' | 'labels' | 'opening-stock', body: Record<string, unknown>) =>
+    request<{ row: Record<string, unknown> }>(`/erp-masters/${kind}`, { method: 'POST', body: JSON.stringify(body) }),
+  update: (kind: 'haste' | 'transport' | 'labels' | 'opening-stock', id: string, body: Record<string, unknown>) =>
+    request<{ row: Record<string, unknown> }>(`/erp-masters/${kind}/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  remove: (kind: 'haste' | 'transport' | 'labels' | 'opening-stock', id: string) =>
+    request<{ success: boolean }>(`/erp-masters/${kind}/${encodeURIComponent(id)}`, { method: 'DELETE' })
+};
+
+export const cashBookApi = {
+  get: (fromDate?: string, toDate?: string) => {
+    const query = new URLSearchParams();
+    if (fromDate) query.set('fromDate', fromDate);
+    if (toDate) query.set('toDate', toDate);
+    const qs = query.toString();
+    return request<{
+      account: string;
+      openingBalance: number;
+      openingBalanceType: string;
+      closingBalance: number;
+      closingBalanceType: string;
+      receipts: number;
+      payments: number;
+      rows: Array<{
+        id: string;
+        date: string;
+        voucherNumber: string;
+        particulars: string;
+        remarks: string;
+        receipt: number;
+        payment: number;
+        runningBalance: number;
+        balanceType: string;
+        editPath: string;
+      }>;
+    }>(`/reports/cash-book${qs ? `?${qs}` : ''}`);
+  }
+};
+
 export const purchaseGoods194qApi = {
   get: async (month: string, all: boolean) => {
     return request<{
@@ -1586,7 +1627,17 @@ export const purchaseGoods194qApi = {
         tdsAmount: number;
       };
     }>(`/reports/purchase-goods-194q?month=${encodeURIComponent(month)}&all=${all ? '1' : '0'}`);
-  }
+  },
+  generate: (month: string, all: boolean) => request<{
+    month: string;
+    createdCount: number;
+    skippedCount: number;
+    created: Array<{ id: string; partyName: string; noteNumber: string; tdsApplicable: number; tdsAmount: number; editPath: string }>;
+    skipped: Array<{ partyName: string; noteNumber: string; reason: string }>;
+  }>('/reports/purchase-goods-194q/generate', {
+    method: 'POST',
+    body: JSON.stringify({ month, all })
+  })
 };
 
 export const journalVouchersApi = {
@@ -2237,7 +2288,17 @@ export const gstApi = {
   editMatchBillNo: (payload: { period: string; prevYear: boolean; rowKey: string; bookBillNo?: string; portalDocNo?: string }) => request<{ ok: boolean }>('/gst/gstr-2b-match/bill-no', {
     method: 'POST',
     body: JSON.stringify(payload)
-  })
+  }),
+  getItc04: (fromDate: string, toDate: string) => request<{
+    fromDate: string | null;
+    toDate: string | null;
+    sent: Array<{ id: string; date: string; challanNo: string; series: string; jobWorker: string; gstin: string; goods: string; hsn: string; pcs: number; mts: number; editPath: string }>;
+    received: Array<{ id: string; date: string; challanNo: string; series: string; jobWorker: string; gstin: string; goods: string; hsn: string; pcs: number; mts: number; originalChallan?: string; editPath: string }>;
+    sentPcs: number;
+    sentMts: number;
+    receivedPcs: number;
+    receivedMts: number;
+  }>(`/gst/itc-04?fromDate=${encodeURIComponent(fromDate)}&toDate=${encodeURIComponent(toDate)}`)
 };
 
 export const millReceiptsApi = {

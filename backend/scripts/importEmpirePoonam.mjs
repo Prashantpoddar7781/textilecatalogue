@@ -19,6 +19,8 @@ import { PrismaClient } from '@prisma/client';
 import { repairEmpireBankAllocations } from './repairEmpireBankAllocations.mjs';
 import { divertPoonamFinishSales, linkPoonamFinishSalesOrders } from './repairSalesSeriesMove.mjs';
 import { repairPartyStatesFromGstin, repairWorkDespatchLinks } from './repairEmpireWorkLinks.mjs';
+import { applyEmpireEinvoice } from '../utils/empireEinvoice.js';
+import { applyEmpireMasters } from '../utils/empireMasters.js';
 import { getStateCodeFromName, getStateFromGstin } from '../utils/gstCalculation.js';
 import { postingSaleOrPurchaseAccount } from '../constants/erpTransactionPostingRules.js';
 import { qualItemFields, replaceItemFieldOptions } from '../utils/itemFieldOptions.js';
@@ -237,6 +239,10 @@ async function wipeCompany(userId) {
   await prisma.salesItemMaster.deleteMany({ where: { userId } });
   await prisma.customer.deleteMany({ where: { userId } });
   await prisma.supplier.deleteMany({ where: { userId } });
+  await prisma.hasteMaster.deleteMany({ where: { userId } });
+  await prisma.transportMaster.deleteMany({ where: { userId } });
+  await prisma.parcelLabel.deleteMany({ where: { userId } });
+  await prisma.openingStock.deleteMany({ where: { userId } });
 }
 
 async function main() {
@@ -1374,6 +1380,16 @@ async function main() {
   console.log(`Work despatch links: ${workLinks.linked} receipts, ${workLinks.discounts} discounts filled`);
   const finishOrderLinks = await linkPoonamFinishSalesOrders(prisma, userId);
   console.log(`Finish sales 1-20 picked from sales orders: ${finishOrderLinks.linked}`);
+  const readOptional = (name) => (fs.existsSync(path.join(EXPORT_DIR, `${name}.tsv`)) ? readTsv(name) : []);
+  const irnStats = await applyEmpireEinvoice(prisma, userId, readOptional('bills_einv'), bills);
+  const masterStats = await applyEmpireMasters(prisma, userId, {
+    haste: readOptional('haste'),
+    transports: readOptional('transports'),
+    labels: readOptional('labels'),
+    qopstock: readOptional('qopstock')
+  });
+  console.log(`IRN stamped: ${irnStats.orders} bills, ${irnStats.notes} notes`);
+  console.log(`Masters: haste ${masterStats.haste}, transport ${masterStats.transports}, labels ${masterStats.labels}, opening stock ${masterStats.opening}`);
 
   const counts = {
     customers: await prisma.customer.count({ where: { userId } }),

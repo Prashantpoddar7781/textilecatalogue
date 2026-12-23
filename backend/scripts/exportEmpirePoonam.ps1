@@ -50,7 +50,7 @@ Export-Table 'qual' "SELECT qcode, NAME, PACKING, CUT, UNIT, CLOTHTYPE, category
 Export-Table 'category' "SELECT CATEGORY FROM CATEGORY"
 Export-Table 'packing' "SELECT PACKING FROM PACKING"
 Export-Table 'screencomp' "SELECT SCREENCOMP, NAME FROM SCREENCOMP"
-Export-Table 'bills' "SELECT CNO, TYPE, VNO, code, cCODE, BILL, DATE, CHALLAN, TRANSPORT, BILLAMT, TOTMTS, TOTPCS, DISCOUNT, OTH_LESS, RD_AMT, ADD_AMT, finalamt, paid, RMK, grossamt, billdis, haste, TDSRATE, TDSAMT, QUAL, RATE, discamt, ORDERNO, GRACEDAYS, PAYDAYS, VATRATE, VATAMT, ADD_VATRATE, ADD_VATAMT, LESSADD1RATE, LESSADD1AMT, LESSADD1RMK, LESSADD2RATE, LESSADD2AMT, LESSADD2RMK, LESSADD3RATE, LESSADD3AMT, LESSADD3RMK, BILLS_HSN_CODE, STATE_CODE, EWB_NO, vehicle_NO, RRNO, PLACE, BCODE FROM BILLS"
+Export-Table 'bills' "SELECT CNO, TYPE, VNO, code, cCODE, BILL, DATE, CHALLAN, TRANSPORT, BILLAMT, TOTMTS, TOTPCS, DISCOUNT, OTH_LESS, RD_AMT, ADD_AMT, finalamt, paid, RMK, grossamt, billdis, haste, TDSRATE, TDSAMT, QUAL, RATE, discamt, ORDERNO, GRACEDAYS, PAYDAYS, VATRATE, VATAMT, ADD_VATRATE, ADD_VATAMT, LESSADD1RATE, LESSADD1AMT, LESSADD1RMK, LESSADD2RATE, LESSADD2AMT, LESSADD2RMK, LESSADD3RATE, LESSADD3AMT, LESSADD3RMK, BILLS_HSN_CODE, STATE_CODE, EWB_NO, vehicle_NO, RRNO, PLACE, BCODE, IRN FROM BILLS"
 Export-Table 'billdet' "SELECT CNO, TYPE, VNO, SRNO, PACK, qual, RATE, MTS, CUT, PCS, UNIT, AMT, DETAILS, hsn_code, discamt, CATEGORY, DETVATRATE, DETVATAMT, DETADD_VATRATE, DETADD_VATAMT, LESSFOLD, ORDBILL, ORDTYPE, orderno FROM BILLDET"
 Export-Table 'fas' "SELECT CNO, TYPE, VNO, SRNO, code, DATE, CRAMT, DRAMT, RMK, BILLTYPE, BILLNO, DOCNO FROM FAS"
 Export-Table 'recpay' "SELECT CNO, RECTYPE, RECVNO, BILLTYPE, BILLVNO, SRNO, AMT FROM RECPAY"
@@ -59,6 +59,41 @@ Export-Table 'millrec' "SELECT CNO, TYPE, VNO, CARDNO, RECRMK, RPCS, RMTS, CPCS,
 Export-Table 'cutdet' "SELECT CUTCARDNO, reccardno, CARDNO, lot, DESPNO, DESIGNNO, RPCS, RMTS, CPCS, CCUT, CMTS, CUTDATE, JOBRATE, FENT, SECONDS, SCREEN, WPCS, WMTS, GREYQUAL, RATE, MILL, RMK, WCHAL, WEAVER, RDATE FROM CUTDET"
 Export-Table 'chaltrn' "SELECT CARDNO, SRNO, WMTS, MMTS, RMTS, CMTS FROM CHALTRN"
 Export-Table 'company' "SELECT FIRM, NAME, ADDRESS1, ADDRESS2, ADDRESS3, CITY1, STATE1, PHONE1, MOBILE, EMAIL, PANNO, gstno, COMPANY_GSTIN, CPINNO, COMPANYTYPE FROM COMPMST"
+Export-Table 'haste' "SELECT ADATIYA, HASTE, PLACE, TRANSPORT, ADDRESS1, ADDRESS2, PHONE1, PHONE2, MOBILE, CONTACT, EMAIL, PINNO FROM HASTE"
+Export-Table 'transports' "SELECT TRANSPORT, CONTACT, PHONE1, PHONE2, MOBILE, TransportID_EWB, Transport_MODE FROM TRANSPORTS"
+Export-Table 'labels' "SELECT COMPANY, COMBONAME, CUT, SELL1, EXTRA, LINE6 FROM LABELS"
+Export-Table 'qopstock' "SELECT CNO, screen, PACK, OPSTOCKF, OPSTOCKQTY, RATE, STOCKVALUE, CODE, STOCKTYPE, DATE FROM QOPSTOCK"
+
+# Signed QR is a JWT split across qrcode1-6. Newlines inside a piece must not become spaces.
+$einvDest = Join-Path $OutDir 'bills_einv.tsv'
+$einvCmd = $conn.CreateCommand()
+$einvCmd.CommandText = "SELECT CNO, TYPE, VNO, ack_no, ack_DATE, irn, qrcode1, qrcode2, qrcode3, qrcode4, qrcode5, qrcode6 FROM BILLS_einv"
+$einvReader = $einvCmd.ExecuteReader()
+$utf8 = New-Object System.Text.UTF8Encoding $false
+$einvSw = New-Object System.IO.StreamWriter($einvDest, $false, $utf8)
+$einvSw.WriteLine("CNO`tTYPE`tVNO`tack_no`tack_DATE`tirn`tsignedQr")
+$einvCount = 0
+while ($einvReader.Read()) {
+  $vals = New-Object System.Collections.Generic.List[string]
+  foreach ($name in @('CNO', 'TYPE', 'VNO', 'ack_no', 'ack_DATE', 'irn')) {
+    $ord = $einvReader.GetOrdinal($name)
+    if ($einvReader.IsDBNull($ord)) { $vals.Add(''); continue }
+    $v = $einvReader.GetValue($ord)
+    $text = if ($v -is [datetime]) { $v.ToString('yyyy-MM-dd') } else { [string]$v }
+    $vals.Add(($text -replace "[\t\r\n]", ' '))
+  }
+  $qr = ''
+  foreach ($name in @('qrcode1', 'qrcode2', 'qrcode3', 'qrcode4', 'qrcode5', 'qrcode6')) {
+    $ord = $einvReader.GetOrdinal($name)
+    if (-not $einvReader.IsDBNull($ord)) { $qr += [string]$einvReader.GetValue($ord) }
+  }
+  $vals.Add(($qr -replace '\s', ''))
+  $einvSw.WriteLine(($vals -join "`t"))
+  $einvCount++
+}
+$einvReader.Close()
+$einvSw.Close()
+Write-Output "bills_einv $einvCount"
 
 $conn.Close()
 Write-Output "OUT $OutDir"

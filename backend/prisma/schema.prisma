@@ -72,6 +72,10 @@ model User {
   stockFlowGreyPurchases  StockFlowGreyPurchase[]
   stockFlowMillReceipts   StockFlowMillReceipt[]
   stockFlowCuttings       StockFlowCutting[]
+  hasteMasters            HasteMaster[]
+  transportMasters        TransportMaster[]
+  parcelLabels            ParcelLabel[]
+  openingStocks           OpeningStock[]
 }
 
 /// Entire stock and cost workflow, step 1: fabric purchase challan. No ledger, GST or stock posting.
@@ -1600,4 +1604,86 @@ model SubscriptionInvoice {
   @@unique([userId, externalReference])
   @@index([userId])
   @@index([createdAt])
+}
+
+/// Empire HASTE master. Broker, haste name, place and transport on a sale bill.
+model HasteMaster {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  haste         String
+  brokerName    String?
+  place         String?
+  transportName String?
+  address1      String?
+  address2      String?
+  phone1        String?
+  phone2        String?
+  mobile        String?
+  contact       String?
+  email         String?
+  pincode       String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([userId])
+  @@index([haste])
+}
+
+/// Empire TRANSPORTS master. Name, phones, e-way transporter id and mode.
+model TransportMaster {
+  id             String   @id @default(cuid())
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transport      String
+  contact        String?
+  phone1         String?
+  phone2         String?
+  mobile         String?
+  transporterId  String?
+  transportMode  String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([userId])
+  @@index([transport])
+}
+
+/// Empire LABELS master. Parcel / envelope address for a party.
+model ParcelLabel {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  partyName String
+  address   String?
+  city      String?
+  phone     String?
+  extra     String?
+  line6     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@index([partyName])
+}
+
+/// Empire QOPSTOCK. Opening finish (or other) stock brought into the stock report.
+model OpeningStock {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  itemName   String
+  packing    String?
+  stockType  String   @default("FINISH")
+  pcs        Float    @default(0)
+  mts        Float    @default(0)
+  rate       Float    @default(0)
+  stockValue Float    @default(0)
+  asOfDate   DateTime
+  remarks    String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([userId])
+  @@index([stockType])
 }

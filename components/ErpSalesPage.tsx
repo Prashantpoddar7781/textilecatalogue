@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Plus, Trash2, X } from 'lucide-react';
-import { EinvoiceInfo, EwayBillInfo, bankEntriesApi, invoicesApi, ordersApi, partiesApi, salesOrdersApi } from '../services/api';
+import { EinvoiceInfo, EwayBillInfo, bankEntriesApi, erpMastersApi, invoicesApi, ordersApi, partiesApi, salesOrdersApi } from '../services/api';
 import { AccountParty, Customer, ErpSession, Order, SalesItemMaster, SalesLineItem, SalesOrder } from '../types';
 import {
   DEFAULT_SALES_TRANSACTION_TYPE,
@@ -417,6 +417,8 @@ export const ErpSalesPage: React.FC<Props> = ({ onBack, erpSession }) => {
   const [showAccountsDialog, setShowAccountsDialog] = useState(false);
   const [newPartyDetails, setNewPartyDetails] = useState<PhotoPartyDetails | null>(null);
   const [accountParties, setAccountParties] = useState<AccountParty[]>([]);
+  const [hasteRows, setHasteRows] = useState<Array<Record<string, unknown>>>([]);
+  const [transportRows, setTransportRows] = useState<Array<Record<string, unknown>>>([]);
   const [pendingBroker, setPendingBroker] = useState('');
   const [showBrokerConfirm, setShowBrokerConfirm] = useState(false);
   const [showBrokerDialog, setShowBrokerDialog] = useState(false);
@@ -487,6 +489,10 @@ export const ErpSalesPage: React.FC<Props> = ({ onBack, erpSession }) => {
         : plainBillNo(typeBillNumber)
     );
   }, [isSalesOrder, orderNo, nextOrderNo, transactionType, typeBillNumber]);
+  useEffect(() => {
+    erpMastersApi.list('haste').then(result => setHasteRows(result.rows || [])).catch(() => setHasteRows([]));
+    erpMastersApi.list('transport').then(result => setTransportRows(result.rows || [])).catch(() => setTransportRows([]));
+  }, []);
   const gstReturn = gstReturnSection(transactionType);
   const discountAccount = postingDiscountAccount(transactionType);
 
@@ -1846,7 +1852,27 @@ export const ErpSalesPage: React.FC<Props> = ({ onBack, erpSession }) => {
                 </label>
               )}
               <label><span className={labelClass}>State</span><input className={inputClass} value={state} onChange={e => setState(e.target.value)} /></label>
-              <label><span className={labelClass}>Haste</span><input className={inputClass} value={haste} onChange={e => setHaste(e.target.value)} /></label>
+              <label>
+                <span className={labelClass}>Haste</span>
+                <AccountNameField
+                  className={inputClass}
+                  value={haste}
+                  options={hasteRows.map(row => ({
+                    name: String(row.haste || ''),
+                    accountType: String(row.place || ''),
+                    brokerName: String(row.brokerName || ''),
+                    address: String(row.address1 || ''),
+                    city: String(row.place || '')
+                  })).filter(row => row.name)}
+                  onChange={value => {
+                    setHaste(value);
+                    const hit = hasteRows.find(row => String(row.haste || '').toUpperCase() === value.trim().toUpperCase());
+                    if (!hit) return;
+                    if (hit.place && !station) setStation(String(hit.place));
+                    if (hit.transportName && !transportName) setTransportName(String(hit.transportName));
+                  }}
+                />
+              </label>
               <label>
                 <span className={labelClass}>Broker</span>
                 <AccountNameField
@@ -1874,7 +1900,20 @@ export const ErpSalesPage: React.FC<Props> = ({ onBack, erpSession }) => {
               </label>
               <label><span className={labelClass}>Grace</span><input className={inputClass} type="number" value={grace} onChange={e => setGrace(e.target.value)} /></label>
               <label><span className={labelClass}>Station</span><input className={inputClass} value={station} onChange={e => setStation(e.target.value)} /></label>
-              <label><span className={labelClass}>Transport</span><input className={inputClass} value={transportName} onChange={e => setTransportName(e.target.value)} /></label>
+              <label>
+                <span className={labelClass}>Transport</span>
+                <AccountNameField
+                  className={inputClass}
+                  value={transportName}
+                  options={transportRows.map(row => ({
+                    name: String(row.transport || ''),
+                    accountType: String(row.transportMode || ''),
+                    brokerName: String(row.transporterId || ''),
+                    address: String(row.mobile || row.phone1 || '')
+                  })).filter(row => row.name)}
+                  onChange={setTransportName}
+                />
+              </label>
               <label><span className={labelClass}>Vehicle No.</span><input className={inputClass} value={vehicleNo} onChange={e => setVehicleNo(e.target.value)} /></label>
               {!isSalesOrder && <label><span className={labelClass}>LR No. / AWB</span><input className={inputClass} value={lrNo} onChange={e => setLrNo(e.target.value)} /></label>}
               {!isSalesOrder && <label><span className={labelClass}>LR Date</span><input type="date" className={inputClass} value={lrDate} onChange={e => setLrDate(e.target.value)} /></label>}

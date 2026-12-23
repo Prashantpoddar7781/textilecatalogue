@@ -64,6 +64,8 @@ export const PurchaseGoods194qPage: React.FC<Props> = ({ onBack, erpSession }) =
   const [all, setAll] = useState<boolean | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [totals, setTotals] = useState<Row | null>(null);
+  const [generating, setGenerating] = useState(false);
+  const [notice, setNotice] = useState('');
   const span = monthEnds(month);
 
   const show = async (includeAll: boolean) => {
@@ -81,6 +83,25 @@ export const PurchaseGoods194qPage: React.FC<Props> = ({ onBack, erpSession }) =
       setError(err.message || 'Could not load the purchase goods summary.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const generate = async () => {
+    if (all === null) return;
+    setGenerating(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await purchaseGoods194qApi.generate(month, all);
+      const created = result.createdCount || 0;
+      const skipped = result.skippedCount || 0;
+      setNotice(created
+        ? `${created} debit note${created === 1 ? '' : 's'} written.${skipped ? ` ${skipped} already had a note this month.` : ''}`
+        : (skipped ? `${skipped} supplier${skipped === 1 ? '' : 's'} already had a debit note this month.` : 'No TDS to write for this month.'));
+    } catch (err: any) {
+      setError(err.message || 'Could not write the debit notes.');
+    } finally {
+      setGenerating(false);
     }
   };
 
@@ -129,9 +150,20 @@ export const PurchaseGoods194qPage: React.FC<Props> = ({ onBack, erpSession }) =
           >
             Debit / Credit Note (TDS)
           </button>
+          {all !== null ? (
+            <button
+              type="button"
+              className="rounded-xl bg-indigo-700 px-4 py-2 text-sm font-black text-white disabled:opacity-60"
+              disabled={generating || loading}
+              onClick={() => void generate()}
+            >
+              {generating ? 'Writing notes…' : 'Generate debit notes'}
+            </button>
+          ) : null}
         </div>
 
         {error ? <p className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">{error}</p> : null}
+        {notice ? <p className="mb-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">{notice}</p> : null}
         {loading ? (
           <div className="flex items-center gap-2 text-sm font-semibold text-slate-500">
             <Loader2 className="h-4 w-4 animate-spin" /> Loading suppliers

@@ -61,6 +61,8 @@ import { ErpExpensesPage } from './components/ErpExpensesPage';
 import { CreditDebitNotePage } from './components/CreditDebitNotePage';
 import { TdsNotePage } from './components/TdsNotePage';
 import { PurchaseGoods194qPage } from './components/PurchaseGoods194qPage';
+import { CashBookPage } from './components/CashBookPage';
+import { ErpNamedMasterPage } from './components/ErpNamedMasterPage';
 import { JournalVoucherPage } from './components/JournalVoucherPage';
 import { ErpPrintPage } from './components/ErpPrintPage';
 import { parseNoteTypeFromPath } from './constants/creditDebitNoteTypes';
@@ -181,8 +183,13 @@ const App: React.FC = () => {
   const erpFinalAccountsReportMatch = pathname.match(/^\/erp\/reports\/final-accounts\/?$/);
   const erpAccountsMasterMatch = pathname.match(/^\/erp\/masters\/accounts\/?$/);
   const erpItemsMasterMatch = pathname.match(/^\/erp\/masters\/items\/?$/);
+  const erpHasteMasterMatch = pathname.match(/^\/erp\/masters\/haste\/?$/);
+  const erpTransportMasterMatch = pathname.match(/^\/erp\/masters\/transport\/?$/);
+  const erpLabelsMasterMatch = pathname.match(/^\/erp\/masters\/labels\/?$/);
+  const erpOpeningStockMatch = pathname.match(/^\/erp\/masters\/opening-stock\/?$/);
   const erpOutstandingReportMatch = pathname.match(/^\/erp\/reports\/outstanding\/?$/);
   const erpPurchaseGoods194qMatch = pathname.match(/^\/erp\/reports\/purchase-goods-194q\/?$/);
+  const erpCashBookMatch = pathname.match(/^\/erp\/reports\/cash-book\/?$/);
   const erpBillOutstandingReportMatch = pathname.match(/^\/erp\/reports\/outstanding-bills\/?$/);
   const erpNotesHubMatch = pathname.match(/^\/erp\/notes\/?$/);
   const erpNotesMatch = pathname.match(/^\/erp\/notes\/([^/]+)\/?$/);
@@ -202,8 +209,13 @@ const App: React.FC = () => {
     || erpFinishPurchaseReportMatch || erpExpensesReportMatch || erpFinalAccountsReportMatch
     || erpAccountsMasterMatch
     || erpItemsMasterMatch
+    || erpHasteMasterMatch
+    || erpTransportMasterMatch
+    || erpLabelsMasterMatch
+    || erpOpeningStockMatch
     || erpOutstandingReportMatch
     || erpPurchaseGoods194qMatch
+    || erpCashBookMatch
     || erpBillOutstandingReportMatch
     || erpNotesHubMatch || erpNotesMatch || erpJournalMatch || erpPrintMatch || erpEwayMatch || erpEinvoiceMatch || erpLrEntryMatch || erpCommissionMatch || erpCommissionReportMatch || supplierLedgerMatch
   );
@@ -1126,6 +1138,46 @@ const App: React.FC = () => {
     );
   }
 
+  if (erpHasteMasterMatch) {
+    return (
+      <ErpNamedMasterPage
+        kind="haste"
+        erpSession={erpSession}
+        onBack={() => { window.location.href = '/erp'; }}
+      />
+    );
+  }
+
+  if (erpTransportMasterMatch) {
+    return (
+      <ErpNamedMasterPage
+        kind="transport"
+        erpSession={erpSession}
+        onBack={() => { window.location.href = '/erp'; }}
+      />
+    );
+  }
+
+  if (erpLabelsMasterMatch) {
+    return (
+      <ErpNamedMasterPage
+        kind="labels"
+        erpSession={erpSession}
+        onBack={() => { window.location.href = '/erp'; }}
+      />
+    );
+  }
+
+  if (erpOpeningStockMatch) {
+    return (
+      <ErpNamedMasterPage
+        kind="opening-stock"
+        erpSession={erpSession}
+        onBack={() => { window.location.href = '/erp'; }}
+      />
+    );
+  }
+
   if (erpItemsMasterMatch) {
     return (
       <QualityInformationManagerPage
@@ -1335,6 +1387,15 @@ const App: React.FC = () => {
   if (erpPurchaseGoods194qMatch) {
     return (
       <PurchaseGoods194qPage
+        erpSession={erpSession}
+        onBack={() => { window.location.href = '/erp'; }}
+      />
+    );
+  }
+
+  if (erpCashBookMatch) {
+    return (
+      <CashBookPage
         erpSession={erpSession}
         onBack={() => { window.location.href = '/erp'; }}
       />

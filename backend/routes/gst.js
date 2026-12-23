@@ -7,6 +7,7 @@ import { buildGstr1, gstDataProblems } from '../utils/gstr1.js';
 import { buildGstr1Workbook, buildTableWorkbook } from '../utils/gstr1Excel.js';
 import { buildGstr3bRegister } from '../utils/gstr3bRegister.js';
 import { buildGstr2bMatch, matchWindowStart, parsePortalStatement } from '../utils/gstr2b.js';
+import { buildItc04 } from '../utils/itc04.js';
 
 const router = express.Router();
 const prisma = new PrismaClient();
@@ -334,6 +335,17 @@ router.get('/gstr-2b-match/excel', ...guard, async (req, res, next) => {
         'Books Tax', 'Portal Bill No.', 'Portal Date', 'Portal Taxable', 'Portal Tax', 'Taxable Diff', 'Tax Diff', 'Remark'],
       rows);
     sendXlsx(res, `GSTR${source}_Matching_${periodLabel(range.period)}.xlsx`, buffer);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get('/itc-04', ...guard, async (req, res, next) => {
+  try {
+    res.json(await buildItc04(prisma, req.user.userId, {
+      fromDate: req.query.fromDate ? String(req.query.fromDate) : null,
+      toDate: req.query.toDate ? String(req.query.toDate) : null
+    }));
   } catch (error) {
     next(error);
   }

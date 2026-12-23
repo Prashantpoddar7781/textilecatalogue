@@ -22,7 +22,8 @@ const GST_MENU = [
   { label: 'GSTR-3B Register', report: 'gstr3b' },
   { label: 'GSTR-3B Form (3.1 to 6.1)', report: 'gstr3bForm' },
   { label: 'GSTR-2A / 2B Matching', report: 'match' },
-  { label: 'Invalid GSTINs / Data entry problems', report: 'problems' }
+  { label: 'Invalid GSTINs / Data entry problems', report: 'problems' },
+  { label: 'ITC-04 job work', report: 'itc04' }
 ];
 
 /** Keep dropdowns inside the viewport so long menus (Reports) can scroll. */
@@ -146,6 +147,38 @@ export const ErpTopMenu: React.FC<Props> = ({
                 >
                   <Package className="h-4 w-4" />
                   Item Master
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { window.location.href = '/erp/masters/haste'; }}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-gray-800 hover:bg-indigo-50 hover:text-indigo-700"
+                >
+                  <BookOpen className="h-4 w-4" />
+                  Haste
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { window.location.href = '/erp/masters/transport'; }}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-gray-800 hover:bg-indigo-50 hover:text-indigo-700"
+                >
+                  <BookOpen className="h-4 w-4" />
+                  Transport
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { window.location.href = '/erp/masters/labels'; }}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-gray-800 hover:bg-indigo-50 hover:text-indigo-700"
+                >
+                  <FileText className="h-4 w-4" />
+                  Parcel Labels
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { window.location.href = '/erp/masters/opening-stock'; }}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-gray-800 hover:bg-indigo-50 hover:text-indigo-700"
+                >
+                  <Package className="h-4 w-4" />
+                  Opening Stock
                 </button>
               </div>
             )}
@@ -421,6 +454,14 @@ export const ErpTopMenu: React.FC<Props> = ({
                 >
                   <FileBarChart className="h-4 w-4" />
                   Purchase Goods Summary (194Q)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { window.location.href = '/erp/reports/cash-book'; }}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-gray-800 hover:bg-indigo-50 hover:text-indigo-700"
+                >
+                  <FileBarChart className="h-4 w-4" />
+                  Cash Book
                 </button>
               </div>
             )}

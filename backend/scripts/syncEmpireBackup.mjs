@@ -17,6 +17,8 @@ import { fileURLToPath } from 'url';
 import { PrismaClient } from '@prisma/client';
 import { getStateCodeFromName, getStateFromGstin } from '../utils/gstCalculation.js';
 import { postingSaleOrPurchaseAccount } from '../constants/erpTransactionPostingRules.js';
+import { applyEmpireEinvoice } from '../utils/empireEinvoice.js';
+import { applyEmpireMasters } from '../utils/empireMasters.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(here, '..', '.env') });
@@ -851,6 +853,19 @@ async function main() {
 
   console.log(APPLY ? 'APPLIED' : 'DRY RUN', stats);
   if (!APPLY) console.log(planned.join('\n'));
+
+  const readOptional = (name) => (fs.existsSync(path.join(EXPORT_DIR, `${name}.tsv`)) ? readTsv(name) : []);
+  if (APPLY) {
+    const irnStats = await applyEmpireEinvoice(prisma, userId, readOptional('bills_einv'), bills);
+    const masterStats = await applyEmpireMasters(prisma, userId, {
+      haste: readOptional('haste'),
+      transports: readOptional('transports'),
+      labels: readOptional('labels'),
+      qopstock: readOptional('qopstock')
+    });
+    console.log(`IRN stamped: ${irnStats.orders} bills, ${irnStats.notes} notes`);
+    console.log(`Masters: haste ${masterStats.haste}, transport ${masterStats.transports}, labels ${masterStats.labels}, opening stock ${masterStats.opening}`);
+  }
 }
 
 main().catch(async (error) => {

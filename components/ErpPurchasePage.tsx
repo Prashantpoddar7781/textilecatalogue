@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AccountNameField, partyAccountOptions } from './AccountNameField';
 import { BillDiscountFields } from './BillDiscountFields';
 import { Loader2, Plus, Trash2 } from 'lucide-react';
-import { bankEntriesApi, purchasesApi } from '../services/api';
+import { bankEntriesApi, erpMastersApi, purchasesApi } from '../services/api';
 import { ErpSession, PurchaseBill, SalesItemMaster, SalesLineItem, Supplier } from '../types';
 import {
   DEFAULT_PURCHASE_TRANSACTION_TYPE,
@@ -186,6 +186,8 @@ export const ErpPurchasePage: React.FC<Props> = ({ onBack, erpSession }) => {
   const [showAddConfirm, setShowAddConfirm] = useState(false);
   const [showAccountsDialog, setShowAccountsDialog] = useState(false);
   const [newPartyDetails, setNewPartyDetails] = useState<PhotoPartyDetails | null>(null);
+  const [hasteRows, setHasteRows] = useState<Array<Record<string, unknown>>>([]);
+  const [transportRows, setTransportRows] = useState<Array<Record<string, unknown>>>([]);
 
   const applyTypeGstDefaults = (type: string) => {
     const d = getGstDefaultsForTransactionType(type, companyGstRate, companyHsnCode);
@@ -229,6 +231,10 @@ export const ErpPurchasePage: React.FC<Props> = ({ onBack, erpSession }) => {
   useEffect(() => {
     setVoucherInput(formatSeriesBillNumber(transactionType, typeBillNumber) || '');
   }, [transactionType, typeBillNumber]);
+  useEffect(() => {
+    erpMastersApi.list('haste').then(result => setHasteRows(result.rows || [])).catch(() => setHasteRows([]));
+    erpMastersApi.list('transport').then(result => setTransportRows(result.rows || [])).catch(() => setTransportRows([]));
+  }, []);
   const gstReturn = gstReturnSection(transactionType);
   const itcEligibility = getItcEligibility(transactionType);
   const tdsAccount = postingTdsAccount(transactionType);
@@ -826,7 +832,26 @@ export const ErpPurchasePage: React.FC<Props> = ({ onBack, erpSession }) => {
                   }}
                 />
               </label>
-              <label><span className={labelClass}>Haste</span><input className={inputClass} value={haste} onChange={e => setHaste(e.target.value)} /></label>
+              <label>
+                <span className={labelClass}>Haste</span>
+                <AccountNameField
+                  className={inputClass}
+                  value={haste}
+                  options={hasteRows.map(row => ({
+                    name: String(row.haste || ''),
+                    accountType: String(row.place || ''),
+                    brokerName: String(row.brokerName || ''),
+                    address: String(row.address1 || ''),
+                    city: String(row.place || '')
+                  })).filter(row => row.name)}
+                  onChange={value => {
+                    setHaste(value);
+                    const hit = hasteRows.find(row => String(row.haste || '').toUpperCase() === value.trim().toUpperCase());
+                    if (hit?.place && !station) setStation(String(hit.place));
+                    if (hit?.transportName && !transportName) setTransportName(String(hit.transportName));
+                  }}
+                />
+              </label>
               <label>
                 <span className={labelClass}>Broker</span>
                 <MasterNameInput
@@ -839,7 +864,20 @@ export const ErpPurchasePage: React.FC<Props> = ({ onBack, erpSession }) => {
                 />
               </label>
               <label><span className={labelClass}>Station</span><input className={inputClass} value={station} onChange={e => setStation(e.target.value)} /></label>
-              <label><span className={labelClass}>Transport</span><input className={inputClass} value={transportName} onChange={e => setTransportName(e.target.value)} /></label>
+              <label>
+                <span className={labelClass}>Transport</span>
+                <AccountNameField
+                  className={inputClass}
+                  value={transportName}
+                  options={transportRows.map(row => ({
+                    name: String(row.transport || ''),
+                    accountType: String(row.transportMode || ''),
+                    brokerName: String(row.transporterId || ''),
+                    address: String(row.mobile || row.phone1 || '')
+                  })).filter(row => row.name)}
+                  onChange={setTransportName}
+                />
+              </label>
               <label><span className={labelClass}>LR No.</span><input className={inputClass} value={lrNo} onChange={e => setLrNo(e.target.value)} /></label>
               <label><span className={labelClass}>Vehicle No.</span><input className={inputClass} value={vehicleNo} onChange={e => setVehicleNo(e.target.value)} /></label>
               <label><span className={labelClass}>Supplier Bill No.</span><input className={inputClass} value={supplierBillNo} onChange={e => setSupplierBillNo(e.target.value)} /></label>
