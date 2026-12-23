@@ -852,6 +852,56 @@ const dataUrlToFile = (dataUrl: string, name: string) => {
   return new File([array], name, { type: mime });
 };
 
+/** A computer browser: a WhatsApp link cannot carry an image, so the challan goes on the clipboard. */
+export const isDesktopWeb = () =>
+  !isNativeAndroid()
+  && !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+  && !(typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+
+/** PNG of the challan, the only image type the clipboard takes. */
+export async function challanPng(dataUrl: string): Promise<Blob> {
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Could not read the challan image.'));
+    el.src = dataUrl;
+  });
+  const canvas = document.createElement('canvas');
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  canvas.getContext('2d')?.drawImage(img, 0, 0);
+  return new Promise((resolve, reject) => canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error('Could not copy the challan.'))), 'image/png'));
+}
+
+export const waChatUrl = (phone: string, text: string) =>
+  phone ? `https://wa.me/${phone}?text=${encodeURIComponent(text)}` : `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
+
+/**
+ * Computer: copies the challan image, then opens that number's chat with the text.
+ * Call it straight from the click (no await before it) so the browser allows both.
+ * Resolves to 'copied' when Ctrl+V will paste the image, else 'downloaded'.
+ */
+export function sendChallanDesktop(phone: string, text: string, png: Blob | null, image: string, fileName: string): Promise<'copied' | 'downloaded'> {
+  let copy: Promise<void>;
+  try {
+    copy = png && typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write
+      ? navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
+      : Promise.reject(new Error('no clipboard'));
+  } catch (error) {
+    copy = Promise.reject(error);
+  }
+  window.open(waChatUrl(phone, text), '_blank', 'noopener');
+  return copy.then(() => 'copied' as const).catch(() => {
+    const link = document.createElement('a');
+    link.href = image;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    return 'downloaded' as const;
+  });
+}
+
 /** Opens WhatsApp on that number with the challan image and the caption. */
 export async function sendChallan(phone: string, text: string, image: string, fileName: string) {
   if (isNativeAndroid()) {
@@ -876,8 +926,5 @@ export async function sendChallan(phone: string, text: string, image: string, fi
     link.click();
     document.body.removeChild(link);
   }
-  const url = phone
-    ? `https://wa.me/${phone}?text=${encodeURIComponent(text)}`
-    : `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
-  window.open(url, '_blank', 'noopener,noreferrer');
+  window.open(waChatUrl(phone, text), '_blank', 'noopener,noreferrer');
 }
