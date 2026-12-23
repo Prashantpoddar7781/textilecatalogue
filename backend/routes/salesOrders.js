@@ -1023,8 +1023,17 @@ async function saveBill(req, res, existing = null) {
     };
     if (existing?.einvoiceRaw && typeof existing.einvoiceRaw === 'object' && !Array.isArray(existing.einvoiceRaw)) {
       const credit = Number(existing.einvoiceRaw.saleCredit);
-      const next = roundRupee(orderLines.reduce((sum, line) => sum + (Number(line.totalAmount) || 0), 0));
-      if (credit > 0 && Math.abs(credit - next) > 0.5) {
+      const oldLines = Array.isArray(existing.orderLines) ? existing.orderLines : [];
+      const lineKey = (rows) => rows.map(line => [
+        line.itemName || line.mainScreen || '',
+        Number(line.amount) || 0,
+        Number(line.discountAmount) || 0,
+        Number(line.manualAddLess) || 0,
+        Number(line.pcs) || 0,
+        Number(line.mtsQty) || 0,
+        Number(line.rate) || 0
+      ].join(':')).join('|');
+      if (credit > 0 && lineKey(oldLines) !== lineKey(orderLines)) {
         const raw = { ...existing.einvoiceRaw };
         delete raw.saleCredit;
         data.einvoiceRaw = Object.keys(raw).length ? raw : null;

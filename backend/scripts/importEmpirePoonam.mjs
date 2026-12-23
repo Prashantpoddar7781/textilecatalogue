@@ -39,7 +39,7 @@ const COMPANY_FALLBACK = {
 };
 
 const SALES_INVOICE = new Set(['S1', 'S4', 'S5', 'S6', 'S51']);
-const SALES_CHALLAN = new Set(['O57']);
+const SALES_CHALLAN = new Set(['O57', 'O59']);
 const SALES_ORDER = new Set(['O1']);
 const SALES_RETURN = new Set(['P3']);
 const GREY_PURCHASE = new Set(['P1']);
@@ -700,6 +700,30 @@ async function main() {
         completed: true
       });
     }
+    const code = text(bill.TYPE, 12);
+    if (code === 'S1' || code === 'S51' || code === 'P3') {
+      const rows = [1, 2, 3].map(index => ({
+        rate: num(bill[`LESSADD${index}RATE`]),
+        amount: round(num(bill[`LESSADD${index}AMT`])),
+        remark: text(bill[`LESSADD${index}RMK`], 40)
+      })).filter(row => row.remark || row.amount || row.rate);
+      const discount = rows.find(row => /^D$/i.test(row.remark) && row.rate < 0);
+      const adds = rows.filter(row => row !== discount && Math.abs(row.amount) > 0.001);
+      const pct = discount ? Math.abs(discount.rate) : 0;
+      for (const line of built) {
+        if (pct > 0) {
+          line.discountPercent = pct;
+          line.discountAmount = round(line.amount * pct / 100);
+        }
+        line.manualAddLess = 0;
+        line.addRemark = '';
+      }
+      if (adds.length && built.length) {
+        const last = built[built.length - 1];
+        last.manualAddLess = round(adds.reduce((sum, row) => sum + row.amount, 0));
+        last.addRemark = adds.map(row => row.remark || 'Add / Less').join(', ');
+      }
+    }
     const lineSum = round(built.reduce((sum, line) => sum + (Number(line.amount) || 0), 0));
     const amounts = billAmounts(bill, lineSum);
     return { lines: built, amounts, gst, lineSum };
@@ -928,10 +952,10 @@ async function main() {
         sgstAmount: gst.sgstAmount,
         igstRate: gst.igstRate,
         igstAmount: gst.igstAmount,
-        invoiceValue: amounts.net,
+        invoiceValue: Math.round(num(bill.BILLAMT)) || amounts.net,
         tdsPercent: num(bill.TDSRATE),
         tdsAmount: round(num(bill.TDSAMT)),
-        netAfterTds: amounts.net,
+        netAfterTds: round((Math.round(num(bill.BILLAMT)) || amounts.net) - round(num(bill.TDSAMT))),
         status: 'posted'
       });
       continue;
@@ -1013,7 +1037,7 @@ async function main() {
       sgstAmount: gst.sgstAmount,
       igstAmount: gst.igstAmount,
       totalTaxAmount: gst.totalTax,
-      grandTotal: amounts.net,
+      grandTotal: Math.round(num(bill.BILLAMT)) || amounts.net,
       transactionType: name,
       typeBillNumber: vno || null,
       companyName,
@@ -1028,7 +1052,7 @@ async function main() {
       remarks: tag(code, vno, [bill.RMK, num(bill.TDSAMT) ? `TDS ${round(num(bill.TDSAMT))}` : ''].filter(Boolean).join(' ')),
       challanNo: text(bill.CHALLAN, 40) || null,
       supplierBillNo: billNo,
-      purchaseAccount: (['P93', 'P94', 'P95'].includes(code) && text(bill.cCODE, 180)) || name,
+      purchaseAccount: (['P93', 'P94', 'P95'].includes(code) && text(bill.cCODE, 180)) || postingSaleOrPurchaseAccount(name) || name,
       status: 'posted',
       _party: partyName
     });

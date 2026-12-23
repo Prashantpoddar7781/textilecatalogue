@@ -99,10 +99,11 @@ export function isPurchaseReturn(transactionType) {
   return String(transactionType || '').toUpperCase().includes('PURCHASE RETURN');
 }
 
-/** Two account heads are the same only when the name is the same. "RADHIKA SAREE" is not "RADHIKA SAREE CENTER" or "RADHIKA SAREES". */
+/** Two account heads are the same only when the name is the same. "RADHIKA SAREE" is not "RADHIKA SAREE CENTER" or "RADHIKA SAREES". A space beside a dot is the same name: PVT. LTD. is PVT.LTD. */
 export function sameAccountName(left, right) {
-  const a = String(left || '').replace(/\s+/g, ' ').trim().toLowerCase();
-  const b = String(right || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const key = (value) => String(value || '').replace(/\s+/g, ' ').trim().toLowerCase().replace(/\s*\.\s*/g, '.');
+  const a = key(left);
+  const b = key(right);
   return Boolean(a) && a === b;
 }
 
@@ -171,6 +172,8 @@ function exactPostedSaleAmount(order) {
 }
 
 export function resolvePostedSaleAmount(order) {
+  const stamped = empireBillAmount(order);
+  if (stamped > 0) return { amount: stamped, discount: 0 };
   const posted = exactPostedSaleAmount(order);
   if (!isRoundableSaleBill(order)) return posted;
   return { amount: roundRupee(posted.amount), discount: posted.discount };
@@ -292,6 +295,14 @@ function exactBillAmount(order) {
   }, 0);
   if (lineTotal > 0) return roundMoney(lineTotal);
   return calculateOrderGrandTotal(order);
+}
+
+/** Empire BILLAMT stamped on an imported sale or return. That is the party invoice. */
+export function empireBillAmount(order) {
+  const raw = order?.einvoiceRaw;
+  const stamped = raw && typeof raw === 'object' && !Array.isArray(raw) ? Number(raw.saleCredit) : 0;
+  if (!(stamped > 0.5)) return 0;
+  return isRoundableSaleBill(order) ? roundRupee(stamped) : roundMoney(stamped);
 }
 
 /** Sale / purchase / note bills round to the nearest rupee. Empire imports stay as posted. */

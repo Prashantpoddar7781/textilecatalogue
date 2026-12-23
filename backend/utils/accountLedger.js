@@ -7,6 +7,7 @@ import {
   isSalesGoodsReturn,
   matchesPartyName,
   matchesSupplierName,
+  sameAccountName,
   forEachUniqueBillAllocation,
   normalizeBillAllocations,
   normalizeOrderLines,
@@ -184,7 +185,17 @@ function pushUncoveredReceiptDiscounts(rawEntries, entries) {
 }
 
 function namesMatch(left, right) {
-  return String(left || '').trim().toLowerCase() === String(right || '').trim().toLowerCase();
+  return sameAccountName(left, right);
+}
+
+/** Imported work bills keep Empire's TDS. Recomputing from taxable can miss the discount already inside the bill. */
+function workReceiptTds(receipt) {
+  const stored = roundTdsRupee(receipt?.tdsAmount || 0);
+  if (stored > 0) return stored;
+  const tdsPercent = Number(receipt?.tdsPercent) || 0;
+  if (!(tdsPercent > 0)) return 0;
+  const taxable = roundMoney(receipt?.tdsOnAmt || receipt?.taxableAmount || receipt?.grossAmount || 0);
+  return roundTdsRupee(taxable * tdsPercent / 100);
 }
 
 /** A journal stored at paise while its narration is a full bill. The expense bill replaced it. */
@@ -461,9 +472,7 @@ export async function getSupplierLedgerParties(prisma, userId) {
 
     for (const receipt of workReceipts) {
       if (!matchesSupplierName(supplier.name, receipt.partyName)) continue;
-      const tdsPercent = Number(receipt.tdsPercent) || 0;
-      const taxable = roundMoney(receipt.taxableAmount || receipt.grossAmount || 0);
-      const tdsAmount = tdsPercent > 0 ? roundTdsRupee(taxable * tdsPercent / 100) : 0;
+      const tdsAmount = workReceiptTds(receipt);
       const invoiceValue = postedBillRupee(receipt.invoiceValue || receipt.taxableAmount || 0);
       if (invoiceValue <= 0 && tdsAmount <= 0) continue;
       runningBalance = roundMoney(runningBalance + invoiceValue - tdsAmount);
@@ -713,25 +722,23 @@ function partyKey(name) {
  * voucher. The bill is what the ledger posts. A mill receipt with the same
  * party, voucher and day is that process row and must not be posted again.
  */
-function jobBillCoverKey(name, voucherNo, date) {
+function jobBillCoverKey(name, voucherNo) {
   const voucher = Number(voucherNo) || 0;
   if (!voucher) return '';
-  const day = calendarDay(date);
-  if (!day) return '';
-  return `${partyKey(name)}|${voucher}|${day}`;
+  return `${partyKey(name)}|${voucher}`;
 }
 
 function jobBillCoverSet(workReceipts) {
   const keys = new Set();
   for (const receipt of workReceipts || []) {
-    const key = jobBillCoverKey(receipt.partyName, receipt.voucherNo, receipt.receiptDate || receipt.createdAt);
+    const key = jobBillCoverKey(receipt.partyName, receipt.voucherNo);
     if (key) keys.add(key);
   }
   return keys;
 }
 
 function millDuplicatesJobBill(receipt, cover) {
-  const key = jobBillCoverKey(receipt.millName, receipt.voucherNo, receipt.receiptDate || receipt.createdAt);
+  const key = jobBillCoverKey(receipt.millName, receipt.voucherNo);
   return Boolean(key && cover && cover.has(key));
 }
 
@@ -784,23 +791,37 @@ function calendarDay(value) {
   }).format(d);
 }
 
+function financialYearStart(day) {
+  const text = String(day || '');
+  if (!/^\d{4}-\d{2}-\d{2}/.test(text)) return '';
+  const year = Number(text.slice(0, 4));
+  const month = Number(text.slice(5, 7));
+  if (!year || !month) return '';
+  return `${month >= 4 ? year : year - 1}-04-01`;
+}
+
 /**
  * Series 00 OPENING BALANCE is the brought-forward figure.
  * Bills dated before that day are the previous year and already sit inside it,
- * so they must not be added again.
+ * so they must not be added again. An account with no opening still starts on
+ * 1 April: VISHWA SAGAR PRINT 940* and 1058*, and INDIAN RAILWAYS bills from
+ * 2018–2021, are last year and stay off this year's ledger.
  */
 function partitionLedgerRows(rawEntries, { fromDate, toDate } = {}) {
   const rows = Array.isArray(rawEntries) ? rawEntries : [];
   const openings = rows.filter(row => row?.isOpeningBalance);
   const openingDay = openings.map(row => calendarDay(row.date)).filter(Boolean).sort()[0] || '';
-  const activity = rows.filter(row => {
-    if (row?.isOpeningBalance) return false;
-    if (openingDay && calendarDay(row.date) < openingDay) return false;
-    return true;
-  });
   const fromDay = fromDate ? calendarDay(fromDate) : '';
   const toDay = toDate ? calendarDay(toDate) : '';
-
+  const latestDay = rows.map(row => calendarDay(row.date)).filter(Boolean).sort().at(-1) || '';
+  const fyStart = openingDay || financialYearStart(fromDay || toDay || latestDay);
+  const activity = rows.filter(row => {
+    if (row?.isOpeningBalance) return false;
+    const day = calendarDay(row.date);
+    if (fyStart && day && day < fyStart) return false;
+    if (openingDay && day < openingDay) return false;
+    return true;
+  });
   let openingDebit = 0;
   let openingCredit = 0;
   const addOpening = (row) => {
@@ -822,14 +843,24 @@ function partitionLedgerRows(rawEntries, { fromDate, toDate } = {}) {
 }
 
 /** Ledger for our bank / cash A/C (deposit = debit, withdraw = credit). */
-export async function buildBankAccountLedger(prisma, userId, bankName) {
+export async function buildBankAccountLedger(prisma, userId, bankName, { includeContra = false } = {}) {
   const name = String(bankName || '').trim();
   if (!name) return null;
-  const [entries, openingJournals] = await Promise.all([
+  const [entries, contraEntries, openingJournals] = await Promise.all([
     prisma.bankEntry.findMany({
       where: { userId, bankName: { equals: name, mode: 'insensitive' } },
       orderBy: [{ entryDate: 'asc' }, { createdAt: 'asc' }]
     }),
+    includeContra
+      ? prisma.bankEntry.findMany({
+        where: {
+          userId,
+          partyName: { equals: name, mode: 'insensitive' },
+          NOT: { bankName: { equals: name, mode: 'insensitive' } }
+        },
+        orderBy: [{ entryDate: 'asc' }, { createdAt: 'asc' }]
+      })
+      : Promise.resolve([]),
     prisma.journalVoucher.findMany({
       where: {
         userId,
@@ -839,7 +870,7 @@ export async function buildBankAccountLedger(prisma, userId, bankName) {
       }
     })
   ]);
-  if (!entries.length && !openingJournals.length) return null;
+  if (!entries.length && !contraEntries.length && !openingJournals.length) return null;
 
   const settlementByUnadjId = unadjSettlementInfo(entries);
   const rawEntries = entries.map(entry => {
@@ -861,6 +892,29 @@ export async function buildBankAccountLedger(prisma, userId, bankName) {
       creditAmount: isReceipt ? 0 : applied
     };
   }).filter(row => (row.debitAmount || 0) + (row.creditAmount || 0) > 0);
+
+  // Cash withdrawn from the bank is a bank payment to CASH A/C, and cash paid
+  // into the bank is a cash payment to the bank. The other book has to show
+  // the opposite side, or cash misses the withdrawal and the bank misses the deposit.
+  for (const entry of contraEntries) {
+    if (isUnadjustedCopy(entry)) continue;
+    const applied = roundMoney(entry.amount);
+    if (!(applied > 0)) continue;
+    const isReceipt = entry.entryType === 'receipt';
+    rawEntries.push({
+      id: `bank-contra-${entry.id}`,
+      sourceType: 'bank_entry',
+      sourceId: entry.id,
+      date: entry.entryDate,
+      voucherNumber: entry.voucherNumber || '-',
+      billNumber: entry.chequeNumber || entry.slipNumber || '-',
+      account: entry.bankName,
+      particulars: entry.remarks || '',
+      remarks: entry.remarks || '',
+      debitAmount: isReceipt ? 0 : applied,
+      creditAmount: isReceipt ? applied : 0
+    });
+  }
 
   for (const voucher of openingJournals) {
     const amount = roundMoney(voucher.amount);
@@ -1098,10 +1152,32 @@ function takePooledGst(pool, date, side, amount) {
 }
 
 function gstBillToken(value) {
-  const match = String(value || '').toUpperCase().match(/BN\s*([0-9A-Z][0-9A-Z*/.-]*)/);
+  const text = String(value || '').toUpperCase();
+  const match = text.match(/BN(?=[\s./:-]*[0-9])[\s./:-]*([0-9A-Z][0-9A-Z*/.-]*)/);
   if (match) return match[1].replace(/[^0-9A-Z*/.-]/g, '');
-  const plain = String(value || '').toUpperCase().replace(/\s+/g, '');
+  const tail = text.match(/([0-9]{1,8})\s*$/);
+  if (tail) return tail[1];
+  const plain = text.replace(/\s+/g, '');
   return plain && plain !== '-' ? plain : '';
+}
+
+/** FINISH SALES 18 prints as 18, and the VAT JV names BN18/ADV. Both are the same bill. */
+function gstBillTokens(value) {
+  const token = gstBillToken(value);
+  if (!token) return [];
+  const keys = [token];
+  const digits = token.match(/^(\d{1,8})/);
+  if (digits && digits[1] !== token) keys.push(digits[1]);
+  return keys;
+}
+
+/** Series name stored on the bill is not the purchase head. FINISH PURCHASE RETURN posts to FINISH PURCHASE RETURN A/C. */
+function purchaseBillHead(bill) {
+  const stored = String(bill?.purchaseAccount || '').trim();
+  const seriesHead = String(postingSaleOrPurchaseAccount(bill?.transactionType) || '').trim();
+  if (!stored) return seriesHead;
+  if (seriesHead && namesMatch(stored, bill?.transactionType)) return seriesHead;
+  return stored;
 }
 
 function inNominalRange(date, fromDay, toDay) {
@@ -1149,10 +1225,7 @@ async function buildPurchaseNominalLedger(prisma, userId, accountName, { fromDat
     .filter(series => !String(series || '').toUpperCase().includes('SALES'));
   const or = [{ purchaseAccount: { equals: name, mode: 'insensitive' } }];
   if (defaultSeries.length) {
-    or.push({
-      transactionType: { in: defaultSeries },
-      OR: [{ purchaseAccount: null }, { purchaseAccount: '' }]
-    });
+    or.push({ transactionType: { in: defaultSeries } });
   }
   const fromDay = fromDate ? calendarDay(fromDate) : '';
   const toDay = toDate ? calendarDay(toDate) : '';
@@ -1202,11 +1275,10 @@ async function buildPurchaseNominalLedger(prisma, userId, accountName, { fromDat
         igst = filled.igst;
       }
     }
-    const tax = roundMoney(cgst + sgst + igst);
+    const head = purchaseBillHead(bill);
+    if (!namesMatch(head, name)) continue;
     const amount = postedPurchaseAmount(bill);
-    const invoice = tax > 0.001 && amount + 0.5 < Number(bill.taxableAmount || 0) + tax
-      ? postedBillRupee((Number(bill.taxableAmount) || 0) + tax)
-      : amount;
+    const invoice = amount;
     if (!(invoice > 0)) continue;
     const date = bill.billDate || bill.createdAt;
     const day = calendarDay(date);
@@ -1359,9 +1431,7 @@ async function buildPurchaseNominalLedger(prisma, userId, accountName, { fromDat
       if (!namesMatch(head, name)) continue;
       const date = receipt.receiptDate || receipt.createdAt;
       if (!inNominalRange(date, fromDay, toDay)) continue;
-      const tdsPercent = Number(receipt.tdsPercent) || 0;
-      const taxable = roundMoney(receipt.taxableAmount || receipt.grossAmount || 0);
-      const tdsAmount = tdsPercent > 0 ? roundTdsRupee(taxable * tdsPercent / 100) : 0;
+      const tdsAmount = workReceiptTds(receipt);
       const invoiceValue = postedBillRupee(
         receipt.invoiceValue
         || (Number(receipt.netAfterTds || 0) + tdsAmount)
@@ -1664,11 +1734,16 @@ export async function buildUnifiedPartyLedger(prisma, userId, { partyName, suppl
   }
 
   const accountTypeUpper = String(supplierAccountType || '').trim().toUpperCase();
-  const bankBook = await buildBankAccountLedger(prisma, userId, name);
+  const namedBank = await prisma.bankEntry.findFirst({
+    where: { userId, bankName: { equals: name, mode: 'insensitive' } },
+    select: { id: true }
+  });
   const isBankCashAccount = accountTypeUpper === 'BANK'
     || accountTypeUpper === 'CASH'
+    || accountTypeUpper === 'NBFC'
     || name.toUpperCase() === 'CASH A/C'
-    || Boolean(bankBook?.ledger?.length);
+    || Boolean(namedBank);
+  const bankBook = await buildBankAccountLedger(prisma, userId, name, { includeContra: isBankCashAccount });
 
   const chunks = [];
   if (bankBook?.ledger?.length || bankBook?.sourceRows?.length) {
@@ -1739,8 +1814,9 @@ export async function buildUnifiedPartyLedger(prisma, userId, { partyName, suppl
     const amount = credit > 0 ? credit : debit;
     const key = `${calendarDay(row.date)}|${side}|${roundMoney(amount).toFixed(2)}`;
     purchaseGstPool.set(key, (purchaseGstPool.get(key) || 0) + 1);
-    const token = gstBillToken(row.billNumber) || gstBillToken(row.particulars);
-    if (token) gstBillKeys.add(`${side}|${token}`);
+    const tokens = gstBillTokens(row.billNumber);
+    if (!tokens.length) tokens.push(...gstBillTokens(row.particulars));
+    for (const token of tokens) gstBillKeys.add(`${side}|${token}`);
   };
   for (const row of purchaseNominal?.ledger || []) {
     if (!String(row.id || '').includes('-gst-')) continue;
@@ -1787,8 +1863,12 @@ export async function buildUnifiedPartyLedger(prisma, userId, { partyName, suppl
       }
       // The bill posts its own GST. The VAT JV names that bill (BN23/F) and
       // can be a paise away, so the amount key does not catch it.
-      const token = gstBillToken(row.remarks) || gstBillToken(row.particulars) || gstBillToken(row.billNumber);
-      if (token && gstBillKeys.has(`${side}|${token}`)) {
+      const tokens = [
+        ...gstBillTokens(row.remarks),
+        ...gstBillTokens(row.particulars),
+        ...gstBillTokens(row.billNumber)
+      ];
+      if (tokens.some(token => gstBillKeys.has(`${side}|${token}`))) {
         droppedVatIds.add(row.id);
         continue;
       }
@@ -2096,9 +2176,7 @@ export async function buildCompanySelfLedger(prisma, userId, { fromDate, toDate 
     companyBillTds.add(receipt.millName, receipt.receiptDate || receipt.createdAt, tdsAmount);
   }
   for (const receipt of workReceipts) {
-    const tdsPercent = Number(receipt.tdsPercent) || 0;
-    const taxable = roundMoney(receipt.taxableAmount || receipt.grossAmount || 0);
-    const tdsAmount = tdsPercent > 0 ? roundTdsRupee(taxable * tdsPercent / 100) : 0;
+    const tdsAmount = workReceiptTds(receipt);
     companyBillTds.add(receipt.partyName, receipt.receiptDate || receipt.createdAt, tdsAmount);
   }
   for (const voucher of journals) {
@@ -2218,8 +2296,7 @@ export async function buildCompanySelfLedger(prisma, userId, { fromDate, toDate 
 
   for (const receipt of workReceipts) {
     const tdsPercent = Number(receipt.tdsPercent) || 0;
-    const taxable = roundMoney(receipt.taxableAmount || receipt.grossAmount || 0);
-    const tdsAmount = tdsPercent > 0 ? roundTdsRupee(taxable * tdsPercent / 100) : 0;
+    const tdsAmount = workReceiptTds(receipt);
     const invoiceValue = postedBillRupee(
       receipt.invoiceValue || (Number(receipt.netAfterTds || 0) + tdsAmount) || receipt.taxableAmount || 0
     );
@@ -2752,9 +2829,8 @@ export async function buildSupplierLedger(prisma, userId, supplierId, options = 
   for (const receipt of workReceipts) {
     if (!matchesSupplierName(supplier.name, receipt.partyName)) continue;
     const tdsPercent = Number(receipt.tdsPercent) || 0;
-    // Always derive TDS from taxable × % (same as entry UI) — ignore stale saved tdsAmount/tdsOnAmt
     const taxable = roundMoney(receipt.taxableAmount || receipt.grossAmount || 0);
-    const tdsAmount = tdsPercent > 0 ? roundTdsRupee(taxable * tdsPercent / 100) : 0;
+    const tdsAmount = workReceiptTds(receipt);
     const invoiceValue = postedBillRupee(
       receipt.invoiceValue
       || (Number(receipt.netAfterTds || 0) + tdsAmount)
@@ -3254,7 +3330,7 @@ export async function getLedgerEntryDetail(prisma, userId, sourceType, sourceId)
     const tdsPercent = Number(receipt.tdsPercent) || 0;
     const taxable = roundMoney(receipt.taxableAmount || receipt.grossAmount || 0);
     const tdsOnAmt = taxable;
-    const tdsAmount = tdsPercent > 0 ? roundTdsRupee(taxable * tdsPercent / 100) : 0;
+    const tdsAmount = workReceiptTds(receipt);
     const invoiceValue = postedBillRupee(receipt.invoiceValue || 0);
     const netAfterTds = roundMoney(invoiceValue - tdsAmount);
 

@@ -171,7 +171,21 @@ function buildAllocation(row, docs, bills, seriesNames) {
   return { allocation, linked: Boolean(doc?.id) };
 }
 
-export async function repairEmpireBankAllocations(prisma, userId, bills = []) {
+export async function repairEmpireBankAllocations(prisma, userId, bills = [], recpay = []) {
+  const recpayByVoucher = new Map();
+  for (const row of recpay || []) {
+    const key = `${String(row.RECTYPE || '').trim()}|${Number(row.RECVNO)}`;
+    const list = recpayByVoucher.get(key) || [];
+    list.push({
+      billType: String(row.BILLTYPE || '').trim(),
+      billNo: String(row.BILLVNO || '').trim(),
+      amount: round2(Number(row.AMT) || 0),
+      empireBillType: String(row.BILLTYPE || '').trim(),
+      empireBillNo: String(row.BILLVNO || '').trim(),
+      empireAmount: round2(Number(row.AMT) || 0)
+    });
+    recpayByVoucher.set(key, list);
+  }
   const seriesNames = loadSeriesNames();
   const billIndex = indexBills(bills);
   const docs = new Map();
@@ -365,7 +379,11 @@ export async function repairEmpireBankAllocations(prisma, userId, bills = []) {
 
   const pending = [];
   for (const entry of entries) {
-    const rows = empireRows(entry.billAllocations);
+    const tag = String(entry.remarks || '').match(TAG);
+    const seeded = (!Array.isArray(entry.billAllocations) || !entry.billAllocations.length) && tag
+      ? (recpayByVoucher.get(`${tag[1]}|${Number(tag[2])}`) || [])
+      : null;
+    const rows = empireRows(seeded && seeded.length ? seeded : entry.billAllocations);
     if (!rows) continue;
     const kept = (Array.isArray(entry.billAllocations) ? entry.billAllocations : [])
       .filter(item => item && item.billId && !item.empireBillNo && !(item.billNo && !item.billId));
@@ -406,8 +424,9 @@ async function main() {
     if (!user) throw new Error(`No company for ${email}`);
     const exportDir = process.env.EMPIRE_EXPORT_DIR || path.join(os.tmpdir(), 'poonam-empire-08nov');
     const bills = readTsv(path.join(exportDir, 'bills.tsv'));
+    const recpay = readTsv(path.join(exportDir, 'recpay.tsv'));
     console.log(`Bills in backup export: ${bills.length}`);
-    const result = await repairEmpireBankAllocations(prisma, user.id, bills);
+    const result = await repairEmpireBankAllocations(prisma, user.id, bills, recpay);
     console.log(JSON.stringify(result));
 
     const seriesList = ['BANK RECEIPT', 'BANK PAYMENT', 'CASH RECEIPT', 'CASH PAYMENT'];
