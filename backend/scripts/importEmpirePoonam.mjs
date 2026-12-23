@@ -498,6 +498,7 @@ async function main() {
       gstNumber: party.gst,
       panNumber: party.pan,
       mobileNumber: party.mobile,
+      email: party.email,
       address: party.address,
       city: party.city,
       state: party.state,

@@ -63,6 +63,7 @@ export const AccountsInformationDialog: React.FC<Props> = ({
   const [transportName, setTransportName] = useState('');
   const [contactPersonName, setContactPersonName] = useState('');
   const [mobileNumber, setMobileNumber] = useState('');
+  const [email, setEmail] = useState('');
   const [panNumber, setPanNumber] = useState('');
   const [gstNumber, setGstNumber] = useState('');
   const [remark, setRemark] = useState('');
@@ -89,6 +90,7 @@ export const AccountsInformationDialog: React.FC<Props> = ({
     setTransportName(editParty?.transportName || '');
     setContactPersonName(editParty?.contactPersonName || '');
     setMobileNumber(editParty?.mobileNumber || '');
+    setEmail(editParty?.email || '');
     setPanNumber(editParty?.panNumber || '');
     setGstNumber(editParty?.gstNumber || '');
     setRemark(editParty?.remark || '');
@@ -118,6 +120,7 @@ export const AccountsInformationDialog: React.FC<Props> = ({
     setPincode(source.pincode || '');
     setState(source.state || '');
     setMobileNumber(source.mobileNumber || '');
+    setEmail(source.email || '');
     setGraceDays(String(source.graceDays ?? 0));
     setDhara(String(source.dhara ?? source.discountRate ?? 0));
     setInterestRate(String(source.interestRate ?? 0));
@@ -160,6 +163,7 @@ export const AccountsInformationDialog: React.FC<Props> = ({
         transportName: transportName.trim() || null,
         contactPersonName: contactPersonName.trim() || null,
         mobileNumber: mobileNumber.trim() || null,
+        email: email.trim() || null,
         panNumber: panNumber.trim() || null,
         gstNumber: gstNumber.trim() || null,
         remark: remark.trim() || null,
@@ -287,6 +291,10 @@ export const AccountsInformationDialog: React.FC<Props> = ({
             <label>
               <span className={labelClass}>Mobile</span>
               <input className={inputClass} value={mobileNumber} onChange={e => setMobileNumber(e.target.value)} />
+            </label>
+            <label>
+              <span className={labelClass}>Email</span>
+              <input className={inputClass} type="email" value={email} onChange={e => setEmail(e.target.value)} />
             </label>
             <label>
               <span className={labelClass}>PAN No.</span>

@@ -238,7 +238,17 @@ function taxLine(name: string, rate: number, taxable: number, tax: number) {
   return `${name}${rateText} on Taxable Value &nbsp; ${money(taxable)} &nbsp; = &nbsp; ${money(tax)}`;
 }
 
+/** Invoice markup and CSS, shared by Print bill and the PDF that is mailed or sent on WhatsApp. */
+export function saleBillPrintParts(input: SaleBillPrintInput) {
+  return buildSaleBillPrint(input);
+}
+
 export function openSaleBillPrint(input: SaleBillPrintInput) {
+  const built = buildSaleBillPrint(input);
+  return mountPreview(`Sale bill ${input.billNo || ''}`.trim(), built.html, built.pageCss, 'A new tab opens · A4 · Actual size · margins None');
+}
+
+function buildSaleBillPrint(input: SaleBillPrintInput) {
   const cityLine = [input.city, input.pincode].filter(Boolean).join('-');
   const buyerPlace = [cityLine, input.state].filter(Boolean).join(', ');
   const gstRates = Array.from(new Set(input.lines.map(line => Number(line.gstRate) || 0).filter(rate => rate > 0)));
@@ -432,7 +442,7 @@ export function openSaleBillPrint(input: SaleBillPrintInput) {
       #stationery-preview .lines { min-height: 0; }
     }
   `;
-  return mountPreview(`Sale bill ${input.billNo || ''}`.trim(), html, pageCss, 'A new tab opens · A4 · Actual size · margins None');
+  return { html, pageCss };
 }
 
 export interface ChequePrintInput {

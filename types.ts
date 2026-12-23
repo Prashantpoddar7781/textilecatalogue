@@ -146,6 +146,7 @@ export interface Customer {
   panNumber?: string | null;
   contactPersonName?: string | null;
   mobileNumber?: string | null;
+  email?: string | null;
   agentName?: string | null;
   transportName?: string | null;
   category?: string | null;
@@ -498,6 +499,7 @@ export interface Supplier {
   gstNumber?: string | null;
   panNumber?: string | null;
   mobileNumber?: string | null;
+  email?: string | null;
   address?: string | null;
   addressLine2?: string | null;
   city?: string | null;
@@ -528,6 +530,7 @@ export interface AccountParty {
   gstNumber?: string | null;
   panNumber?: string | null;
   mobileNumber?: string | null;
+  email?: string | null;
   contactPersonName?: string | null;
   brokerName?: string | null;
   agentName?: string | null;

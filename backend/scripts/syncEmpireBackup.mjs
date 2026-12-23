@@ -256,10 +256,22 @@ async function main() {
     if (name && !masterByName.has(accountKey(name))) masterByName.set(accountKey(name), row);
   }
 
-  const customers = await prisma.customer.findMany({ where: { userId }, select: { id: true, organizationName: true, gstNumber: true, state: true, mobileNumber: true } });
-  const suppliers = await prisma.supplier.findMany({ where: { userId }, select: { id: true, name: true, gstNumber: true, state: true, accountType: true } });
+  const customers = await prisma.customer.findMany({ where: { userId }, select: { id: true, organizationName: true, gstNumber: true, state: true, mobileNumber: true, email: true } });
+  const suppliers = await prisma.supplier.findMany({ where: { userId }, select: { id: true, name: true, gstNumber: true, state: true, accountType: true, email: true } });
   const customerByName = new Map(customers.map(row => [accountKey(row.organizationName), row]));
   const supplierByName = new Map(suppliers.map(row => [accountKey(row.name), row]));
+  for (const row of customers) {
+    const email = text(masterByName.get(accountKey(row.organizationName))?.EMAIL, 120);
+    if (!email || row.email || !APPLY) continue;
+    await prisma.customer.update({ where: { id: row.id }, data: { email } });
+    row.email = email;
+  }
+  for (const row of suppliers) {
+    const email = text(masterByName.get(accountKey(row.name))?.EMAIL, 120);
+    if (!email || row.email || !APPLY) continue;
+    await prisma.supplier.update({ where: { id: row.id }, data: { email } });
+    row.email = email;
+  }
   const liveName = (name) => {
     const raw = text(name, 180);
     if (!raw) return '';
@@ -278,6 +290,7 @@ async function main() {
       organizationName: text(name, 180),
       gstNumber: gst,
       mobileNumber: text(master?.MOBILE || master?.PHONE1, 20) || null,
+      email: text(master?.EMAIL, 120) || null,
       address: text([master?.ADDRESS1, master?.ADDRESS2, master?.ADDRESS3].filter(Boolean).join(', '), 240) || null,
       city: text(master?.CITY1, 80) || null,
       state: (master && (getStateCodeFromName(master.STATE1) ? master.STATE1 : getStateFromGstin(gst).stateName)) || null,
@@ -314,6 +327,8 @@ async function main() {
         userId,
         name: text(name, 180),
         gstNumber: gst,
+        mobileNumber: text(master?.MOBILE || master?.PHONE1, 20) || null,
+        email: text(master?.EMAIL, 120) || null,
         accountType: typeName,
         brokerName: text(master?.ADATIYA, 80) || null,
         transportName: text(master?.TRANSPORT, 80) || null

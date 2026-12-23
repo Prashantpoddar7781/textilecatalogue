@@ -24,7 +24,8 @@ import { DeleteEntryButton } from './DeleteEntryButton';
 import { ErpFormShell } from './ErpFormShell';
 import { EwayBillDialog } from './EwayBillDialog';
 import { EinvoiceDialog } from './EinvoiceDialog';
-import { openSaleBillPrint } from '../utils/stationeryPrint';
+import { openSaleBillPrint, SaleBillPrintInput } from '../utils/stationeryPrint';
+import { setErpSaleBillShare } from '../utils/erpShare';
 import QRCode from 'qrcode';
 import { ErpSaveButton } from './ErpSaveButton';
 import { ErpPageBack } from './ErpPageBack';
@@ -1481,7 +1482,8 @@ export const ErpSalesPage: React.FC<Props> = ({ onBack, erpSession }) => {
     window.location.href = `/erp/sales?edit=${result.bill.id}&kind=bill`;
   };
 
-  const printCurrentBill = async () => {
+  const saleBillPrintInput = async (): Promise<SaleBillPrintInput | null> => {
+    if (isSalesOrder) return null;
     const profile = await invoicesApi.getProfile().then(result => result.profile).catch(() => null);
     const customer = customers.find(row => row.id === customerId);
     const qrDataUrl = einvoice?.signedQr && einvoice.status !== 'cancelled'
@@ -1491,7 +1493,8 @@ export const ErpSalesPage: React.FC<Props> = ({ onBack, erpSession }) => {
     const suffix = getPostingRule(transactionType)?.billSuffix;
     const printedNo = suffix ? `${plainNo}/${suffix}` : plainNo;
     const printable = lineItems.filter(line => (line.itemName || line.mainScreen || '').trim() && (toNum(line.pcs) > 0 || toNum(line.amount) > 0));
-    const opened = openSaleBillPrint({
+    if (!partyName.trim() && !printable.length) return null;
+    return {
       companyName: profile?.tradeName || profile?.legalName || companyName,
       companyAddress: [profile?.addressLine1, profile?.addressLine2, profile?.city, profile?.pincode].filter(Boolean).join(', '),
       companyPhone: [profile?.phone, profile?.mobileNumber].filter(Boolean).join(', '),
@@ -1554,9 +1557,22 @@ export const ErpSalesPage: React.FC<Props> = ({ onBack, erpSession }) => {
       ewayBillNo: ewayBill?.ewayBillNo || '',
       transporterId: ewayBill?.transporterId || '',
       qrDataUrl
-    });
+    };
+  };
+
+  const printCurrentBill = async () => {
+    const input = await saleBillPrintInput();
+    if (!input) return;
+    const opened = openSaleBillPrint(input);
     if (!opened) setError('Allow pop-ups for this site, then print the bill again.');
   };
+
+  const saleBillShareRef = useRef(saleBillPrintInput);
+  saleBillShareRef.current = saleBillPrintInput;
+  useEffect(() => {
+    setErpSaleBillShare(() => saleBillShareRef.current());
+    return () => setErpSaleBillShare(null);
+  }, []);
 
   const deleteDocument = async () => {
     if (!editId) return;

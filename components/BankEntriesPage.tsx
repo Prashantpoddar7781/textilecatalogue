@@ -36,6 +36,7 @@ import { placeFloatingMenu, scrollActiveOption } from '../utils/scrollActiveOpti
 import { openChequePrint } from '../utils/stationeryPrint';
 import { ErpFormShell, useErpFormActions } from './ErpFormShell';
 import { ErpPageBack } from './ErpPageBack';
+import { ErpShareButtons } from './ErpShareButtons';
 import { PhotoEntryButton } from './PhotoEntryButton';
 import { PhotoExtraction } from '../services/api';
 import { matchPhotoParty } from '../utils/photoEntry';
@@ -1413,6 +1414,7 @@ export const BankEntriesPage: React.FC<Props> = ({ onBack }) => {
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <ErpShareButtons />
             {editingId && viewMode === 'entry' && (
               <button
                 type="button"

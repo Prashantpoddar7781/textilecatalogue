@@ -5,6 +5,7 @@ import { PurchaseBillExtraction } from '../types';
 import { DEFAULT_PURCHASE_TRANSACTION_TYPE, ERP_TRANSACTION_TYPES } from '../constants/erpTransactionTypes';
 import { ErpFormShell } from './ErpFormShell';
 import { ErpSaveButton } from './ErpSaveButton';
+import { ErpShareButtons } from './ErpShareButtons';
 
 interface Props {
   onBack: () => void;
@@ -155,7 +156,7 @@ export const ScanPurchaseBillPage: React.FC<Props> = ({ onBack, moduleTitle = 'S
             {erpMode ? 'ERP' : 'Back'}
           </button>
           <h1 className="text-lg font-black text-gray-900">{moduleTitle}</h1>
-          <div className="w-12" />
+          {erpMode ? <ErpShareButtons /> : <div className="w-12" />}
         </div>
       </header>
 
@@ -203,7 +204,7 @@ export const ScanPurchaseBillPage: React.FC<Props> = ({ onBack, moduleTitle = 'S
                 <div>
                   <h2 className="text-sm font-black uppercase tracking-wide text-gray-900">Supplier Details</h2>
                   <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                    <input className="rounded-xl border px-3 py-2 text-sm" placeholder="Supplier name" value={extraction.supplier.name || ''} onChange={e => updateSupplier('name', e.target.value)} />
+                    <input className="rounded-xl border px-3 py-2 text-sm" placeholder="Supplier name" data-erp-party={extraction.supplier.name || ''} value={extraction.supplier.name || ''} onChange={e => updateSupplier('name', e.target.value)} />
                     <input className="rounded-xl border px-3 py-2 text-sm" placeholder="GSTIN" value={extraction.supplier.gstNumber || ''} onChange={e => updateSupplier('gstNumber', e.target.value)} />
                     <input className="rounded-xl border px-3 py-2 text-sm" placeholder="Mobile / phone" value={extraction.supplier.mobileNumber || ''} onChange={e => updateSupplier('mobileNumber', e.target.value)} />
                     <input className="rounded-xl border px-3 py-2 text-sm" placeholder="State" value={extraction.supplier.state || ''} onChange={e => updateSupplier('state', e.target.value)} />

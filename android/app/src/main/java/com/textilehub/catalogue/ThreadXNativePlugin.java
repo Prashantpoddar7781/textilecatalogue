@@ -397,6 +397,98 @@ public class ThreadXNativePlugin extends Plugin {
         }
     }
 
+    private Uri writeShareFile(String dataUrl, String fileName) throws Exception {
+        byte[] bytes = decodeDataUrl(dataUrl);
+        if (bytes == null) return null;
+        File file = new File(getContext().getCacheDir(), sanitizeFileName(fileName));
+        try (FileOutputStream output = new FileOutputStream(file)) {
+            output.write(bytes);
+        }
+        return FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", file);
+    }
+
+    /** Opens that number's WhatsApp chat with the PDF attached. An empty phone opens WhatsApp to pick the chat. */
+    @PluginMethod
+    public void sendWhatsAppFile(PluginCall call) {
+        String phone = call.getString("phone", "");
+        String text = call.getString("text", "");
+        String dataUrl = call.getString("dataUrl");
+        String fileName = call.getString("fileName", "document.pdf");
+        String digits = phone == null ? "" : phone.replaceAll("[^0-9]", "");
+        if (dataUrl == null || dataUrl.isEmpty()) {
+            call.reject("File data is required");
+            return;
+        }
+        try {
+            Uri uri = writeShareFile(dataUrl, fileName);
+            if (uri == null) {
+                call.reject("Invalid file data");
+                return;
+            }
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType("application/pdf");
+            intent.putExtra(Intent.EXTRA_STREAM, uri);
+            if (text != null && !text.isEmpty()) intent.putExtra(Intent.EXTRA_TEXT, text);
+            if (!digits.isEmpty()) intent.putExtra("jid", digits + "@s.whatsapp.net");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            intent.setClipData(ClipData.newUri(getContext().getContentResolver(), "pdf", uri));
+            for (String pkg : new String[] { "com.whatsapp", "com.whatsapp.w4b" }) {
+                try {
+                    intent.setPackage(pkg);
+                    getActivity().startActivity(intent);
+                    call.resolve();
+                    return;
+                } catch (android.content.ActivityNotFoundException ignored) {
+                    // try the next WhatsApp
+                }
+            }
+            intent.setPackage(null);
+            getActivity().startActivity(Intent.createChooser(intent, "Send PDF"));
+            call.resolve();
+        } catch (Exception error) {
+            call.reject("Could not open WhatsApp", error);
+        }
+    }
+
+    /** Opens Gmail with To, subject, body and the PDF already attached. From is the signed-in Gmail account. */
+    @PluginMethod
+    public void sendGmail(PluginCall call) {
+        String to = call.getString("to", "");
+        String subject = call.getString("subject", "");
+        String body = call.getString("body", "");
+        String dataUrl = call.getString("dataUrl");
+        String fileName = call.getString("fileName", "document.pdf");
+        if (dataUrl == null || dataUrl.isEmpty()) {
+            call.reject("File data is required");
+            return;
+        }
+        try {
+            Uri uri = writeShareFile(dataUrl, fileName);
+            if (uri == null) {
+                call.reject("Invalid file data");
+                return;
+            }
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType("application/pdf");
+            if (to != null && !to.trim().isEmpty()) intent.putExtra(Intent.EXTRA_EMAIL, new String[] { to.trim() });
+            intent.putExtra(Intent.EXTRA_SUBJECT, subject == null ? "" : subject);
+            intent.putExtra(Intent.EXTRA_TEXT, body == null ? "" : body);
+            intent.putExtra(Intent.EXTRA_STREAM, uri);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            intent.setClipData(ClipData.newUri(getContext().getContentResolver(), "pdf", uri));
+            try {
+                intent.setPackage("com.google.android.gm");
+                getActivity().startActivity(intent);
+            } catch (android.content.ActivityNotFoundException ignored) {
+                intent.setPackage(null);
+                getActivity().startActivity(Intent.createChooser(intent, "Send mail"));
+            }
+            call.resolve();
+        } catch (Exception error) {
+            call.reject("Could not open Gmail", error);
+        }
+    }
+
     @PluginMethod
     public void shareFile(PluginCall call) {
         String dataUrl = call.getString("dataUrl");

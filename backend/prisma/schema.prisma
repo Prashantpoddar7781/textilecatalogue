@@ -580,6 +580,7 @@ model Customer {
   panNumber         String?
   contactPersonName String?
   mobileNumber      String?
+  email             String?
   agentName         String?
   transportName     String?
   category          String?
@@ -959,6 +960,7 @@ model Supplier {
   gstNumber         String?
   panNumber         String?
   mobileNumber      String?
+  email             String?
   address           String?
   addressLine2      String?
   city              String?

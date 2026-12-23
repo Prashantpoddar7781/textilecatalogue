@@ -373,7 +373,7 @@ export const AccountLedgerPage: React.FC<Props> = ({ onBack, erpSession, initial
                 <div className="flex flex-col justify-between gap-3 border-b pb-4 sm:flex-row">
                   <div>
                     <p className="text-[10px] font-black uppercase tracking-widest text-gray-400">A/C</p>
-                    <h2 className="text-2xl font-black text-gray-900">{selectedParty.partyName}</h2>
+                    <h2 className="text-2xl font-black text-gray-900" data-erp-party={selectedParty.partyName}>{selectedParty.partyName}</h2>
                     <p className="text-sm text-gray-500">
                       {selectedParty.partyType === 'company'
                         ? 'Company ledger · all parties and vouchers'

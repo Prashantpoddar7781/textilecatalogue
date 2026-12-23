@@ -3,6 +3,7 @@ import { ArrowLeft, BookOpen, Building2, Calculator, ChevronDown, FileBarChart, 
 import { clearErpSession, hasCompleteErpAccess } from '../services/erpSession';
 import { ErpSession } from '../types';
 import { resolveErpBack } from '../utils/erpBack';
+import { ErpShareButtons } from './ErpShareButtons';
 
 interface Props {
   title: string;
@@ -84,6 +85,7 @@ export const ErpTopMenu: React.FC<Props> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            <ErpShareButtons />
             {showSessionActions && erpSession && !erpSession.bypass && (
               <button
                 type="button"

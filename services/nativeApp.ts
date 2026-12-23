@@ -13,6 +13,8 @@ interface ThreadXNativePlugin {
   openWhatsAppWithText(options: { text: string }): Promise<void>;
   shareImages(options: { dataUrls: string[] }): Promise<void>;
   sendWhatsApp(options: { phone: string; text: string; dataUrls: string[] }): Promise<void>;
+  sendWhatsAppFile(options: { phone: string; text: string; dataUrl: string; fileName: string }): Promise<void>;
+  sendGmail(options: { to: string; subject: string; body: string; dataUrl: string; fileName: string }): Promise<void>;
   shareFile(options: { dataUrl: string; fileName: string; mimeType?: string }): Promise<void>;
   saveImageToDownloads(options: {
     dataUrl: string;
@@ -103,6 +105,24 @@ export const saveImageToDownloadsNative = async (
   mimeType?: string
 ): Promise<void> => {
   await ThreadXNative.saveImageToDownloads({ dataUrl, fileName, mimeType });
+};
+
+export const sendWhatsAppFileNative = async (phone: string, text: string, dataUrl: string, fileName: string): Promise<void> => {
+  try {
+    await ThreadXNative.sendWhatsAppFile({ phone, text, dataUrl, fileName });
+  } catch (error: any) {
+    if (!/not implemented|UNIMPLEMENTED/i.test(String(error?.code || error?.message || ''))) throw error;
+    await ThreadXNative.shareFile({ dataUrl, fileName, mimeType: 'application/pdf' });
+  }
+};
+
+export const sendGmailNative = async (to: string, subject: string, body: string, dataUrl: string, fileName: string): Promise<void> => {
+  try {
+    await ThreadXNative.sendGmail({ to, subject, body, dataUrl, fileName });
+  } catch (error: any) {
+    if (!/not implemented|UNIMPLEMENTED/i.test(String(error?.code || error?.message || ''))) throw error;
+    await ThreadXNative.shareFile({ dataUrl, fileName, mimeType: 'application/pdf' });
+  }
 };
 
 export const shareFileNative = async (

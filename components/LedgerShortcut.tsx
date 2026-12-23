@@ -41,7 +41,7 @@ export const LedgerShortcut: React.FC = () => {
 
   if (party === null) return null;
   return createPortal(
-    <div className="fixed inset-0 z-[200] overflow-auto bg-[#F6F7FB]">
+    <div className="fixed inset-0 z-[200] overflow-auto bg-[#F6F7FB]" data-erp-ledger-overlay="">
       <AccountLedgerPage
         embedded
         initialParty={party}
