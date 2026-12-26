@@ -1,9 +1,12 @@
+import { billNumbersInText, decodeDataUrl, isPdfPayload, readPdfBill } from './pdfBillPages.js';
+import { PURCHASE_KINDS, parsePdfBillPages, purchasePartyFromLetterhead } from './pdfBillParse.js';
+
 const GEMINI_MODEL = process.env.GEMINI_PHOTO_MODEL || process.env.GEMINI_PURCHASE_MODEL || 'gemini-2.5-flash';
 const MAX_PAGES = 4;
 
 /** What the photo usually is for each entry screen. */
 const KIND_HINTS = {
-  purchase: 'a supplier\'s finish-goods purchase invoice (or a purchase return / debit note we sent). The party is the SELLER printed at the top, not the buyer.',
+  purchase: 'a supplier\'s finish-goods purchase invoice (or a purchase return / debit note we sent). The party is the firm name printed at the TOP of the bill (the letterhead seller), not the buyer, and not a name in the SUPPLIER column of the item lines.',
   expense: 'an expense / service bill (rent, electricity, transport, repairs, packing material, professional fees). The party is the SELLER / service provider.',
   grey_purchase: 'a grey (unfinished) fabric purchase bill from a weaver or trader. Lines are fabric qualities with takas and metres. Rate is per metre.',
   mill_receipt: 'a process house / dyeing mill job-work bill or receipt challan. The party is the MILL. Rate is the job rate per metre; look for taka, metres, lot no., challan no.',
@@ -82,9 +85,12 @@ function isoDate(value) {
 }
 
 function parseDataUrl(dataUrl) {
-  const match = String(dataUrl || '').match(/^data:([^;]+);base64,(.+)$/);
-  if (match) return { mimeType: match[1], data: match[2] };
-  return { mimeType: 'image/jpeg', data: String(dataUrl || '').split(',').pop() };
+  const { mimeType, data, bytes } = decodeDataUrl(dataUrl);
+  if (mimeType === 'application/pdf' || (bytes.length >= 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46)) {
+    return { mimeType: 'application/pdf', data };
+  }
+  if (mimeType.startsWith('image/')) return { mimeType, data };
+  return { mimeType: mimeType || 'image/jpeg', data };
 }
 
 function stripJsonFence(value) {
@@ -212,31 +218,98 @@ export function explainPhotoReaderError(status, message) {
   return raw || `Could not read the photo (${status}).`;
 }
 
-export async function extractPhotoEntry(kind, images, series = '') {
+async function expandUploads(images) {
+  const pages = [];
+  const pdfPages = [];
+  const extraBills = [];
+  for (const image of images) {
+    if (!isPdfPayload(image)) {
+      pages.push(image);
+      continue;
+    }
+    const read = await readPdfBill(image);
+    const billNos = [];
+    for (const page of read) {
+      for (const no of billNumbersInText(page.text)) {
+        if (!billNos.includes(no)) billNos.push(no);
+      }
+    }
+    const keep = billNos.length > 1
+      ? read.filter(page => billNumbersInText(page.text)[0] === billNos[0])
+      : read;
+    if (billNos.length > 1) extraBills.push(...billNos.slice(1));
+    for (const page of keep) {
+      pdfPages.push(page);
+      if (page.image) pages.push(page.image);
+    }
+  }
+  return { pages: pages.filter(Boolean).slice(0, MAX_PAGES), pdfPages, extraBills };
+}
+
+function mergePdfParse(kind, extraction, parsed) {
+  if (!parsed) return extraction;
+  const next = { ...extraction, party: { ...extraction.party } };
+  if (PURCHASE_KINDS.has(kind) && parsed.letterhead) {
+    Object.assign(next, purchasePartyFromLetterhead(next, parsed));
+  }
+  if (PURCHASE_KINDS.has(kind) && parsed.letterhead) {
+    next.party.name = parsed.letterhead;
+    if (parsed.sellerGstin) next.party.gstin = parsed.sellerGstin;
+    if (parsed.party.address && !next.party.address) next.party.address = parsed.party.address;
+    if (parsed.party.city && !next.party.city) next.party.city = parsed.party.city;
+    if (parsed.party.pan && !next.party.pan) next.party.pan = parsed.party.pan;
+  }
+  if (!next.docNo && parsed.docNo) next.docNo = parsed.docNo;
+  if (!next.docDate && parsed.docDate) next.docDate = parsed.docDate;
+  if (!next.challanNo && parsed.challanNo) next.challanNo = parsed.challanNo;
+  if (!next.transport?.name && parsed.transport?.name) next.transport = { ...next.transport, ...parsed.transport };
+  if (!next.lines.length && parsed.lines.length) {
+    const filled = normalizePhotoExtraction(parsed);
+    next.lines = filled.lines;
+    next.hsn = next.hsn || filled.hsn;
+    next.taxableAmount = filled.taxableAmount;
+    next.igstAmount = filled.igstAmount;
+    next.cgstAmount = filled.cgstAmount;
+    next.sgstAmount = filled.sgstAmount;
+    next.totalAmount = filled.totalAmount;
+    next.grossAmount = filled.grossAmount;
+    next.discountPercent = filled.discountPercent;
+    next.discountAmount = filled.discountAmount;
+    next.gstRate = filled.gstRate;
+  }
+  if (parsed.docNo) next.docNo = parsed.docNo;
+  if (parsed.docDate) next.docDate = parsed.docDate;
+  return next;
+}
+
+async function readWithGemini(kind, pages, series, pdfText) {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.VITE_GEMINI_API_KEY;
   if (!apiKey) {
     throw Object.assign(new Error('Photo entry is not set up on the server (GEMINI_API_KEY missing).'), { status: 400 });
   }
-  const pages = (Array.isArray(images) ? images : [images]).filter(Boolean).slice(0, MAX_PAGES);
-  if (!pages.length) throw Object.assign(new Error('Attach at least one photo.'), { status: 400 });
-
   const chosen = text(series).slice(0, 80);
   const returnDoc = /RETURN/i.test(chosen);
   const prompt = `You read Indian textile business documents for an ERP data entry screen.
 The photo${pages.length > 1 ? `s are ${pages.length} pages of ONE document` : ' is one document'}: ${KIND_HINTS[kind] || KIND_HINTS.purchase}
 ${chosen ? `The user has already chosen the entry type "${chosen}". Read the photo into that type only. ${returnDoc ? 'It is a goods return: quantities and amounts are goods coming back, and the party is the customer who returned them.' : 'Do not treat it as a different voucher type.'}` : ''}
 Our own firm is the other side of the document; never return our firm as the party.
+On a purchase bill the party is the firm name at the TOP of the bill. A SUPPLIER column on the item lines is the original mill, not the party. The buyer printed as M/s. is not the party.
 Read printed and handwritten text. Numbers: no commas or currency symbols. Dates as YYYY-MM-DD (Indian dates are DD/MM/YY).
 Use 0 or "" when a value is not on the document — never guess. List every item line.
 On a textile invoice, FOLD is out of 100 (95 means 5% less). Put that printed fold in fold. mts is the MTS column (gross metres), not NT.MTR. pcs is the PCS column, not the net metres.
+${pdfText ? `The PDF text is:\n${pdfText.slice(0, 12000)}` : ''}
 Return only JSON in this shape:
 ${SCHEMA}`;
 
+  const parts = [
+    ...pages.map(page => ({ inlineData: parseDataUrl(page) })),
+    { text: prompt }
+  ];
   const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      contents: [{ parts: [...pages.map(page => ({ inlineData: parseDataUrl(page) })), { text: prompt }] }],
+      contents: [{ parts }],
       generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
     })
   });
@@ -247,14 +320,44 @@ ${SCHEMA}`;
   const payload = await response.json();
   const raw = payload?.candidates?.[0]?.content?.parts?.map(part => part.text || '').join('\n') || '';
   if (!raw.trim()) throw Object.assign(new Error('Nothing could be read from the photo. Try a clearer, straight photo.'), { status: 422 });
-  let parsed;
   try {
-    parsed = JSON.parse(stripJsonFence(raw));
+    return JSON.parse(stripJsonFence(raw));
   } catch {
     throw Object.assign(new Error('The photo could not be read properly. Try again with better light.'), { status: 422 });
   }
-  const extraction = normalizePhotoExtraction(parsed);
-  return { extraction, warnings: photoWarnings(extraction) };
+}
+
+export async function extractPhotoEntry(kind, images, series = '') {
+  const uploads = (Array.isArray(images) ? images : [images]).filter(Boolean).slice(0, MAX_PAGES);
+  if (!uploads.length) throw Object.assign(new Error('Attach at least one photo.'), { status: 400 });
+
+  const { pages, pdfPages, extraBills } = await expandUploads(uploads);
+  const parsed = pdfPages.length ? parsePdfBillPages(pdfPages, kind) : null;
+  const pdfReady = Boolean(parsed?.party?.name && parsed?.docNo && parsed?.lines?.length);
+
+  let extraction;
+  if (pdfReady) {
+    extraction = normalizePhotoExtraction(parsed);
+    extraction = mergePdfParse(kind, extraction, parsed);
+  } else {
+    try {
+      const geminiPages = pages.length ? pages : uploads;
+      const raw = await readWithGemini(kind, geminiPages, series, pdfPages.map(page => page.text).join('\n\n'));
+      extraction = mergePdfParse(kind, normalizePhotoExtraction(raw), parsed);
+    } catch (error) {
+      if (parsed?.party?.name || parsed?.docNo) {
+        extraction = mergePdfParse(kind, normalizePhotoExtraction(parsed), parsed);
+      } else {
+        throw error;
+      }
+    }
+  }
+
+  const warnings = photoWarnings(extraction);
+  if (extraBills.length) {
+    warnings.push(`This PDF also has bill ${extraBills.join(', ')}. Fill that bill separately.`);
+  }
+  return { extraction, warnings };
 }
 
 export const PHOTO_KINDS = Object.keys(KIND_HINTS);

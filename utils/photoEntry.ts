@@ -28,7 +28,7 @@ const readAsDataUrl = (file: Blob) => new Promise<string>((resolve, reject) => {
 
 /** Phone photos are 4–12 MB; shrink to a sharp JPEG so reading is fast on mobile data. */
 export async function prepareBillImage(file: File): Promise<string> {
-  if (file.type === 'application/pdf') return readAsDataUrl(file);
+  if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) return readAsDataUrl(file);
   const source = await readAsDataUrl(file);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {

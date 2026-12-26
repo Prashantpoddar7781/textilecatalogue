@@ -67,7 +67,7 @@ export const PhotoEntryButton: React.FC<Props> = ({ kind, series, onApply, label
   }, [kind, series]);
 
   const addFiles = useCallback(async (files: FileList | File[] | null | undefined, replace = false) => {
-    const list = Array.from(files || []).filter(f => f.type.startsWith('image/') || f.type === 'application/pdf');
+    const list = Array.from(files || []).filter(f => f.type.startsWith('image/') || f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
     if (!list.length) return;
     setChooserOpen(false);
     setPanelOpen(true);
