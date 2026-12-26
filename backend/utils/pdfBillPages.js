@@ -1,5 +1,18 @@
 import { createCanvas } from '@napi-rs/canvas';
 
+// Railway runs Node 18. pdf.js calls Promise.withResolvers, which arrived in Node 22.
+if (typeof Promise.withResolvers !== 'function') {
+  Promise.withResolvers = function withResolvers() {
+    let resolve;
+    let reject;
+    const promise = new Promise((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  };
+}
+
 const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46]; // %PDF
 
 let pdfjsLib = null;
