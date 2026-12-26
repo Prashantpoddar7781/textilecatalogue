@@ -63,13 +63,13 @@ async function renderPage(page) {
   return `data:image/jpeg;base64,${jpeg.toString('base64')}`;
 }
 
-/** Read a PDF data URL into page text, positioned words, and JPEG pages. */
-export async function readPdfBill(dataUrl) {
+/** Read a PDF data URL into page text and positioned words. JPEG render is only for a page with no text. */
+export async function readPdfBill(dataUrl, { maxPages = 20 } = {}) {
   const { bytes } = decodeDataUrl(dataUrl);
   const { getDocument } = await pdfjs();
   const doc = await getDocument({ data: new Uint8Array(bytes), disableWorker: true, useSystemFonts: true }).promise;
   const pages = [];
-  const limit = Math.min(doc.numPages, 4);
+  const limit = Math.min(doc.numPages, maxPages);
   for (let n = 1; n <= limit; n += 1) {
     const page = await doc.getPage(n);
     const content = await page.getTextContent();
@@ -77,14 +77,29 @@ export async function readPdfBill(dataUrl) {
     const items = rows.flat();
     const text = rows.map(row => row.map(cell => cell.str).join(' ')).join('\n');
     let image = '';
-    try {
-      image = await renderPage(page);
-    } catch (error) {
-      console.warn('PDF page render failed:', error.message);
+    if (text.replace(/\s+/g, '').length < 40) {
+      try {
+        image = await renderPage(page);
+      } catch (error) {
+        console.warn('PDF page render failed:', error.message);
+      }
     }
     pages.push({ page: n, text, items, rows, image });
   }
   return pages;
+}
+
+/** Pages of one PDF, grouped when the bill number changes. */
+export function groupPdfBillPages(pages) {
+  const groups = [];
+  for (const page of pages) {
+    const no = billNumbersInText(page.text)[0] || '';
+    const last = groups[groups.length - 1];
+    const lastNo = last ? (billNumbersInText(last[0].text)[0] || '') : '';
+    if (last && (!no || !lastNo || no === lastNo)) last.push(page);
+    else groups.push([page]);
+  }
+  return groups;
 }
 
 export function billNumbersInText(text) {

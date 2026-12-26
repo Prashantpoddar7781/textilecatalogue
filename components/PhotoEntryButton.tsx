@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Camera, CheckCircle2, FileImage, ImagePlus, Loader2, RotateCcw, Upload, X } from 'lucide-react';
-import { PhotoEntryKind, PhotoExtraction, photoEntryApi } from '../services/api';
+import { PhotoBillRead, PhotoEntryKind, PhotoExtraction, photoEntryApi } from '../services/api';
 import { isTouchDevice, prepareBillImage, wantsPhotoOnOpen } from '../utils/photoEntry';
 
 interface Props {
@@ -9,6 +9,9 @@ interface Props {
   series?: string;
   /** Fill the screen's form. Return notes to show (e.g. "New party — add it"). */
   onApply: (extraction: PhotoExtraction) => string[] | void;
+  /** Save every bill read from a multi-bill PDF or a bulk upload, in voucher order. */
+  onSaveAll?: (bills: PhotoExtraction[]) => Promise<string>;
+  allowBulk?: boolean;
   label?: string;
   disabled?: boolean;
 }
@@ -25,9 +28,10 @@ const Field: React.FC<{ label: string; value: React.ReactNode }> = ({ label, val
   </div>
 );
 
-export const PhotoEntryButton: React.FC<Props> = ({ kind, series, onApply, label = 'Fill from bill photo', disabled }) => {
+export const PhotoEntryButton: React.FC<Props> = ({ kind, series, onApply, onSaveAll, allowBulk, label = 'Fill from bill photo', disabled }) => {
   const touch = isTouchDevice();
   const fileRef = useRef<HTMLInputElement>(null);
+  const bulkRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
   const [chooserOpen, setChooserOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
@@ -35,11 +39,14 @@ export const PhotoEntryButton: React.FC<Props> = ({ kind, series, onApply, label
   const [images, setImages] = useState<string[]>([]);
   const [stage, setStage] = useState<Stage>('idle');
   const [result, setResult] = useState<PhotoExtraction | null>(null);
+  const [bills, setBills] = useState<PhotoBillRead[]>([]);
+  const [bulk, setBulk] = useState(false);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [notes, setNotes] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [dragging, setDragging] = useState(false);
   const [applied, setApplied] = useState(false);
+  const [savingAll, setSavingAll] = useState(false);
 
   useEffect(() => {
     if (disabled || !wantsPhotoOnOpen()) return;
@@ -51,14 +58,16 @@ export const PhotoEntryButton: React.FC<Props> = ({ kind, series, onApply, label
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [disabled]);
 
-  const read = useCallback(async (pages: string[]) => {
+  const read = useCallback(async (pages: string[], asBulk = false) => {
     if (!pages.length) return;
     setStage('reading');
     setError('');
     try {
-      const { extraction, warnings: found } = await photoEntryApi.extract(kind, pages, series);
-      setResult(extraction);
-      setWarnings(found);
+      const found = await photoEntryApi.extract(kind, pages, series, asBulk);
+      const list = found.bills?.length ? found.bills : [{ extraction: found.extraction, warnings: found.warnings }];
+      setBills(list);
+      setResult(list[0].extraction);
+      setWarnings(list.length === 1 ? list[0].warnings : list.flatMap(bill => bill.warnings.map(w => `${bill.label || bill.extraction.docNo || 'Bill'}: ${w}`)));
       setStage('review');
     } catch (err: any) {
       setError(err.message || 'Could not read the photo.');
@@ -66,17 +75,18 @@ export const PhotoEntryButton: React.FC<Props> = ({ kind, series, onApply, label
     }
   }, [kind, series]);
 
-  const addFiles = useCallback(async (files: FileList | File[] | null | undefined, replace = false) => {
+  const addFiles = useCallback(async (files: FileList | File[] | null | undefined, replace = false, asBulk = false) => {
     const list = Array.from(files || []).filter(f => f.type.startsWith('image/') || f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
     if (!list.length) return;
     setChooserOpen(false);
     setPanelOpen(true);
     setApplied(false);
     setNotes([]);
+    setBulk(asBulk);
     const prepared = await Promise.all(list.map(prepareBillImage));
-    const next = (replace ? prepared : [...images, ...prepared]).slice(0, 4);
+    const next = (replace || asBulk ? prepared : [...images, ...prepared]).slice(0, asBulk ? 20 : 4);
     setImages(next);
-    void read(next);
+    void read(next, asBulk);
   }, [images, read]);
 
   useEffect(() => {
@@ -94,15 +104,22 @@ export const PhotoEntryButton: React.FC<Props> = ({ kind, series, onApply, label
     else setPanelOpen(true);
   };
 
+  const startBulk = () => {
+    setBulk(true);
+    bulkRef.current?.click();
+  };
+
   const startOver = () => {
     setImages([]);
     setResult(null);
+    setBills([]);
     setStage('idle');
     setError('');
     setWarnings([]);
     setApplied(false);
     setNotes([]);
-    start();
+    if (bulk) startBulk();
+    else start();
   };
 
   const apply = () => {
@@ -113,10 +130,31 @@ export const PhotoEntryButton: React.FC<Props> = ({ kind, series, onApply, label
     setPanelOpen(false);
   };
 
+  const saveAll = async () => {
+    if (!onSaveAll || bills.length < 2) return;
+    setSavingAll(true);
+    setError('');
+    try {
+      const message = await onSaveAll(bills.map(bill => bill.extraction));
+      setNotes([message]);
+      setApplied(true);
+      setPanelOpen(false);
+    } catch (err: any) {
+      setError(err.message || 'Could not save these bills.');
+      setStage('error');
+    } finally {
+      setSavingAll(false);
+    }
+  };
+
+  const many = bills.length > 1;
+
   const pickers = (
     <>
       <input ref={fileRef} type="file" accept="image/*,application/pdf" multiple hidden
-        onChange={e => { void addFiles(e.target.files, stage !== 'review' && !images.length); e.target.value = ''; }} />
+        onChange={e => { void addFiles(e.target.files, stage !== 'review' && !images.length, false); e.target.value = ''; }} />
+      <input ref={bulkRef} type="file" accept="image/*,application/pdf" multiple hidden
+        onChange={e => { void addFiles(e.target.files, true, true); e.target.value = ''; }} />
       <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden
         onChange={e => { void addFiles(e.target.files); e.target.value = ''; }} />
     </>
@@ -133,7 +171,7 @@ export const PhotoEntryButton: React.FC<Props> = ({ kind, series, onApply, label
           <span className="absolute bottom-0 left-0 right-0 bg-black/50 text-center text-[9px] font-bold text-white">Page {i + 1}</span>
         </button>
       ))}
-      {images.length < 4 && stage !== 'reading' && (
+      {images.length < (bulk ? 20 : 4) && stage !== 'reading' && !many && (
         <button type="button" onClick={() => (touch ? cameraRef.current?.click() : fileRef.current?.click())}
           className="flex h-20 w-16 shrink-0 flex-col items-center justify-center rounded-lg border-2 border-dashed border-indigo-200 text-[9px] font-black uppercase text-indigo-700">
           <ImagePlus className="mb-1 h-4 w-4" /> Add page
@@ -149,6 +187,12 @@ export const PhotoEntryButton: React.FC<Props> = ({ kind, series, onApply, label
         {touch ? <Camera className="h-4 w-4" /> : <Upload className="h-4 w-4" />}
         {touch ? 'Bill photo' : label}
       </button>
+      {allowBulk && (
+        <button type="button" onClick={startBulk} disabled={disabled}
+          className="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-white px-3 py-2 text-xs font-black uppercase text-indigo-800 shadow-sm hover:bg-indigo-50 disabled:opacity-50">
+          <Upload className="h-4 w-4" /> Bulk upload
+        </button>
+      )}
       {pickers}
 
       {applied && images.length > 0 && !panelOpen && (
@@ -167,15 +211,23 @@ export const PhotoEntryButton: React.FC<Props> = ({ kind, series, onApply, label
             <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-slate-300" />
             <p className={`text-center text-sm font-black text-slate-900 ${series ? 'mb-1' : 'mb-4'}`}>Fill this entry from a bill photo</p>
             {series && <p className="mb-4 text-center text-xs font-bold text-indigo-700">Type stays {series}</p>}
-            <div className="grid grid-cols-2 gap-3">
-              <button type="button" onClick={() => cameraRef.current?.click()}
-                className="flex flex-col items-center gap-2 rounded-2xl bg-indigo-600 px-4 py-5 text-sm font-black text-white">
-                <Camera className="h-7 w-7" /> Click photo
-              </button>
-              <button type="button" onClick={() => fileRef.current?.click()}
-                className="flex flex-col items-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-5 text-sm font-black text-slate-800">
-                <Upload className="h-7 w-7" /> From gallery
-              </button>
+            <div className={`grid gap-3 ${allowBulk ? 'grid-cols-1' : 'grid-cols-2'}`}>
+              <div className="grid grid-cols-2 gap-3">
+                <button type="button" onClick={() => cameraRef.current?.click()}
+                  className="flex flex-col items-center gap-2 rounded-2xl bg-indigo-600 px-4 py-5 text-sm font-black text-white">
+                  <Camera className="h-7 w-7" /> Click photo
+                </button>
+                <button type="button" onClick={() => fileRef.current?.click()}
+                  className="flex flex-col items-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-5 text-sm font-black text-slate-800">
+                  <Upload className="h-7 w-7" /> From gallery
+                </button>
+              </div>
+              {allowBulk && (
+                <button type="button" onClick={startBulk}
+                  className="flex items-center justify-center gap-2 rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-4 text-sm font-black text-indigo-800">
+                  <Upload className="h-5 w-5" /> Bulk upload
+                </button>
+              )}
             </div>
             <p className="mt-4 text-center text-[11px] text-slate-500">Keep the full bill in the frame, flat, in good light.</p>
           </div>
@@ -189,13 +241,13 @@ export const PhotoEntryButton: React.FC<Props> = ({ kind, series, onApply, label
             onClick={e => e.stopPropagation()}
             onDragOver={e => { e.preventDefault(); setDragging(true); }}
             onDragLeave={() => setDragging(false)}
-            onDrop={e => { e.preventDefault(); setDragging(false); void addFiles(e.dataTransfer.files); }}
+            onDrop={e => { e.preventDefault(); setDragging(false); void addFiles(e.dataTransfer.files, false, bulk); }}
           >
             <header className="flex items-center justify-between border-b px-4 py-3">
               <div>
-                <p className="text-sm font-black text-slate-900">Bill photo</p>
+                <p className="text-sm font-black text-slate-900">{bulk || many ? 'Bills' : 'Bill photo'}</p>
                 <p className="text-[11px] text-slate-500">
-                  {series ? `Fills the ${series} you selected` : touch ? 'Up to 4 pages of one bill' : 'Drop, paste (Ctrl+V) or add up to 4 pages'}
+                  {many ? `${bills.length} bills — each one becomes the next voucher` : series ? `Fills the ${series} you selected` : touch ? 'Up to 4 pages of one bill' : 'Drop, paste (Ctrl+V) or add up to 4 pages'}
                 </p>
               </div>
               <button type="button" onClick={() => setPanelOpen(false)} disabled={stage === 'reading'} className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100">
@@ -216,21 +268,41 @@ export const PhotoEntryButton: React.FC<Props> = ({ kind, series, onApply, label
               {stage === 'reading' && (
                 <div className="rounded-2xl border border-indigo-100 bg-indigo-50 p-6 text-center">
                   <Loader2 className="mx-auto h-7 w-7 animate-spin text-indigo-600" />
-                  <p className="mt-3 text-sm font-black text-indigo-900">Reading the bill…</p>
-                  <p className="mt-1 text-xs text-indigo-700">Usually 5–15 seconds.</p>
+                  <p className="mt-3 text-sm font-black text-indigo-900">{bulk || images.length > 1 ? 'Reading the bills…' : 'Reading the bill…'}</p>
+                  <p className="mt-1 text-xs text-indigo-700">A PDF with text is read straight away.</p>
                 </div>
               )}
 
               {stage === 'error' && (
                 <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm font-semibold text-rose-800">
                   {error}
-                  <button type="button" onClick={() => void read(images)} className="mt-3 flex items-center gap-1 text-xs font-black uppercase text-rose-700">
+                  <button type="button" onClick={() => void read(images, bulk)} className="mt-3 flex items-center gap-1 text-xs font-black uppercase text-rose-700">
                     <RotateCcw className="h-3.5 w-3.5" /> Try again
                   </button>
                 </div>
               )}
 
-              {stage === 'review' && result && (
+              {stage === 'review' && many && (
+                <div className="space-y-3">
+                  {bills.map((bill, index) => (
+                    <div key={`${bill.extraction.docNo}-${index}`} className="rounded-xl border border-slate-200 p-3">
+                      <p className="text-[10px] font-black uppercase text-indigo-700">Voucher {index + 1} · {bill.label || `Bill ${bill.extraction.docNo || index + 1}`}</p>
+                      <p className="mt-1 text-sm font-black text-slate-900">{bill.extraction.party.name || 'Party not read'}</p>
+                      <p className="text-xs font-semibold text-slate-600">Bill {bill.extraction.docNo || '—'} · {formatDate(bill.extraction.docDate)} · {bill.extraction.lines.length} line(s) · {money(bill.extraction.totalAmount)}</p>
+                      {bill.extraction.lines.length > 0 && (
+                        <p className="mt-1 text-[11px] text-slate-600">{bill.extraction.lines.map(line => `${line.description} ${line.pcs || line.mts || line.qty}`).join(' · ')}</p>
+                      )}
+                    </div>
+                  ))}
+                  {warnings.length > 0 && (
+                    <ul className="space-y-1 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">
+                      {warnings.map(w => <li key={w} className="flex gap-1.5"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{w}</li>)}
+                    </ul>
+                  )}
+                </div>
+              )}
+
+              {stage === 'review' && result && !many && (
                 <>
                   <div className={`flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-black ${
                     result.confidence === 'high' ? 'bg-emerald-50 text-emerald-800' : result.confidence === 'low' ? 'bg-rose-50 text-rose-800' : 'bg-amber-50 text-amber-800'
@@ -284,9 +356,9 @@ export const PhotoEntryButton: React.FC<Props> = ({ kind, series, onApply, label
                 className="rounded-xl border border-slate-200 px-3 py-3 text-xs font-black uppercase text-slate-700 disabled:opacity-50">
                 New photo
               </button>
-              <button type="button" onClick={apply} disabled={stage !== 'review'}
+              <button type="button" onClick={() => many && onSaveAll ? void saveAll() : apply()} disabled={stage !== 'review' || savingAll}
                 className="rounded-xl bg-indigo-600 px-4 py-3 text-sm font-black text-white disabled:opacity-50">
-                Fill the form
+                {savingAll ? 'Saving bills…' : many && onSaveAll ? 'Save all these bills' : 'Fill the form'}
               </button>
             </footer>
           </aside>

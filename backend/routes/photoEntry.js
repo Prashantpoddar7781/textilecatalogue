@@ -13,7 +13,8 @@ router.post('/extract', authenticateToken, requireActiveSubscription, async (req
     }
     const images = Array.isArray(req.body?.images) ? req.body.images : [req.body?.imageDataUrl].filter(Boolean);
     const series = String(req.body?.series || '').trim().slice(0, 80);
-    res.json(await extractPhotoEntry(kind, images, series));
+    const bulk = Boolean(req.body?.bulk);
+    res.json(await extractPhotoEntry(kind, images, series, bulk));
   } catch (error) {
     if (error.status) return res.status(error.status).json({ error: error.message });
     next(error);

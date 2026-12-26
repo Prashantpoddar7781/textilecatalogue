@@ -1,8 +1,9 @@
-import { billNumbersInText, decodeDataUrl, isPdfPayload, readPdfBill } from './pdfBillPages.js';
+import { billNumbersInText, decodeDataUrl, groupPdfBillPages, isPdfPayload, readPdfBill } from './pdfBillPages.js';
 import { PURCHASE_KINDS, parsePdfBillPages, purchasePartyFromLetterhead } from './pdfBillParse.js';
 
 const GEMINI_MODEL = process.env.GEMINI_PHOTO_MODEL || process.env.GEMINI_PURCHASE_MODEL || 'gemini-2.5-flash';
 const MAX_PAGES = 4;
+const MAX_BULK_FILES = 20;
 
 /** What the photo usually is for each entry screen. */
 const KIND_HINTS = {
@@ -218,32 +219,65 @@ export function explainPhotoReaderError(status, message) {
   return raw || `Could not read the photo (${status}).`;
 }
 
-async function expandUploads(images) {
+async function readOneDocument(kind, images, series) {
   const pages = [];
   const pdfPages = [];
-  const extraBills = [];
   for (const image of images) {
     if (!isPdfPayload(image)) {
       pages.push(image);
       continue;
     }
     const read = await readPdfBill(image);
-    const billNos = [];
     for (const page of read) {
-      for (const no of billNumbersInText(page.text)) {
-        if (!billNos.includes(no)) billNos.push(no);
-      }
-    }
-    const keep = billNos.length > 1
-      ? read.filter(page => billNumbersInText(page.text)[0] === billNos[0])
-      : read;
-    if (billNos.length > 1) extraBills.push(...billNos.slice(1));
-    for (const page of keep) {
       pdfPages.push(page);
       if (page.image) pages.push(page.image);
     }
   }
-  return { pages: pages.filter(Boolean).slice(0, MAX_PAGES), pdfPages, extraBills };
+  const parsed = pdfPages.length ? parsePdfBillPages(pdfPages, kind) : null;
+  const pdfReady = Boolean(parsed?.party?.name && parsed?.docNo && parsed?.lines?.length);
+  let extraction;
+  if (pdfReady) {
+    extraction = mergePdfParse(kind, normalizePhotoExtraction(parsed), parsed);
+  } else {
+    try {
+      const geminiPages = (pages.length ? pages : images).slice(0, MAX_PAGES);
+      const raw = await readWithGemini(kind, geminiPages, series, pdfPages.map(page => page.text).join('\n\n'));
+      extraction = mergePdfParse(kind, normalizePhotoExtraction(raw), parsed);
+    } catch (error) {
+      if (parsed?.party?.name || parsed?.docNo) {
+        extraction = mergePdfParse(kind, normalizePhotoExtraction(parsed), parsed);
+      } else {
+        throw error;
+      }
+    }
+  }
+  return { extraction, warnings: photoWarnings(extraction) };
+}
+
+async function documentsFromUploads(images, bulk) {
+  const docs = [];
+  for (const image of images) {
+    if (!isPdfPayload(image)) {
+      docs.push({ images: [image], label: '' });
+      continue;
+    }
+    const pages = await readPdfBill(image);
+    const groups = groupPdfBillPages(pages);
+    for (const group of groups) {
+      const no = billNumbersInText(group[0].text)[0] || '';
+      docs.push({
+        images: group.map(page => page.image).filter(Boolean),
+        pdfPages: group,
+        label: no ? `Bill ${no}` : `Page ${group[0].page}`
+      });
+    }
+  }
+  if (!bulk && docs.length > 1 && images.every(image => !isPdfPayload(image))) {
+    return [{ images, label: '' }];
+  }
+  if (!bulk && docs.length === 1) return docs;
+  if (!bulk && images.length === 1) return docs;
+  return docs;
 }
 
 function mergePdfParse(kind, extraction, parsed) {
@@ -327,37 +361,40 @@ ${SCHEMA}`;
   }
 }
 
-export async function extractPhotoEntry(kind, images, series = '') {
-  const uploads = (Array.isArray(images) ? images : [images]).filter(Boolean).slice(0, MAX_PAGES);
-  if (!uploads.length) throw Object.assign(new Error('Attach at least one photo.'), { status: 400 });
-
-  const { pages, pdfPages, extraBills } = await expandUploads(uploads);
-  const parsed = pdfPages.length ? parsePdfBillPages(pdfPages, kind) : null;
-  const pdfReady = Boolean(parsed?.party?.name && parsed?.docNo && parsed?.lines?.length);
-
-  let extraction;
-  if (pdfReady) {
-    extraction = normalizePhotoExtraction(parsed);
-    extraction = mergePdfParse(kind, extraction, parsed);
-  } else {
-    try {
-      const geminiPages = pages.length ? pages : uploads;
-      const raw = await readWithGemini(kind, geminiPages, series, pdfPages.map(page => page.text).join('\n\n'));
-      extraction = mergePdfParse(kind, normalizePhotoExtraction(raw), parsed);
-    } catch (error) {
-      if (parsed?.party?.name || parsed?.docNo) {
-        extraction = mergePdfParse(kind, normalizePhotoExtraction(parsed), parsed);
-      } else {
-        throw error;
-      }
+async function readPreparedDocument(kind, doc, series) {
+  if (doc.pdfPages?.length) {
+    const parsed = parsePdfBillPages(doc.pdfPages, kind);
+    const pdfReady = Boolean(parsed?.party?.name && parsed?.docNo && parsed?.lines?.length);
+    if (pdfReady) {
+      const extraction = mergePdfParse(kind, normalizePhotoExtraction(parsed), parsed);
+      return { extraction, warnings: photoWarnings(extraction), label: doc.label || (parsed.docNo ? `Bill ${parsed.docNo}` : '') };
+    }
+    const images = doc.pdfPages.map(page => page.image).filter(Boolean);
+    if (images.length) {
+      const read = await readOneDocument(kind, images, series);
+      return { ...read, label: doc.label };
+    }
+    if (parsed?.party?.name || parsed?.docNo) {
+      const extraction = mergePdfParse(kind, normalizePhotoExtraction(parsed), parsed);
+      return { extraction, warnings: photoWarnings(extraction), label: doc.label };
     }
   }
+  const read = await readOneDocument(kind, doc.images, series);
+  return { ...read, label: doc.label || (read.extraction.docNo ? `Bill ${read.extraction.docNo}` : '') };
+}
 
-  const warnings = photoWarnings(extraction);
-  if (extraBills.length) {
-    warnings.push(`This PDF also has bill ${extraBills.join(', ')}. Fill that bill separately.`);
+export async function extractPhotoEntry(kind, images, series = '', bulk = false) {
+  const limit = bulk ? MAX_BULK_FILES : MAX_PAGES;
+  const uploads = (Array.isArray(images) ? images : [images]).filter(Boolean).slice(0, limit);
+  if (!uploads.length) throw Object.assign(new Error('Attach at least one photo.'), { status: 400 });
+
+  const docs = await documentsFromUploads(uploads, bulk);
+  const bills = [];
+  for (const doc of docs) {
+    bills.push(await readPreparedDocument(kind, doc, series));
   }
-  return { extraction, warnings };
+  const first = bills[0];
+  return { extraction: first.extraction, warnings: first.warnings, bills };
 }
 
 export const PHOTO_KINDS = Object.keys(KIND_HINTS);

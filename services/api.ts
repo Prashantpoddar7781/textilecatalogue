@@ -2259,10 +2259,12 @@ export type PhotoExtraction = {
   unclear: string[];
 };
 
+export type PhotoBillRead = { extraction: PhotoExtraction; warnings: string[]; label?: string };
+
 export const photoEntryApi = {
-  extract: (kind: PhotoEntryKind, images: string[], series?: string) => request<{ extraction: PhotoExtraction; warnings: string[] }>('/photo-entry/extract', {
+  extract: (kind: PhotoEntryKind, images: string[], series?: string, bulk = false) => request<{ extraction: PhotoExtraction; warnings: string[]; bills?: PhotoBillRead[] }>('/photo-entry/extract', {
     method: 'POST',
-    body: JSON.stringify({ kind, images, series: series || '' })
+    body: JSON.stringify({ kind, images, series: series || '', bulk })
   })
 };
 

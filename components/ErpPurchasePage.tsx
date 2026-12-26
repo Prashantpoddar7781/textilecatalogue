@@ -504,6 +504,79 @@ export const ErpPurchasePage: React.FC<Props> = ({ onBack, erpSession }) => {
     return notes;
   };
 
+  const savePhotoBills = async (reads: PhotoExtraction[]) => {
+    const saved: string[] = [];
+    let known = suppliers;
+    for (const x of reads) {
+      if (!x.party.name) throw new Error(`Bill ${x.docNo || ''} has no party name.`);
+      if (!x.party.gstin) throw new Error(`Bill ${x.docNo || x.party.name} has no GSTIN. Fill that bill by hand.`);
+      if (!x.lines.length) throw new Error(`Bill ${x.docNo || x.party.name} has no item lines.`);
+      const match = matchPhotoParty<Supplier>(known, x);
+      const partyState = match?.state || photoPartyState(x);
+      const gstin = match?.gstNumber || x.party.gstin;
+      purchaseGstMode = gstModeFromType(gstTypeFromGstin(gstin, businessState));
+      const pct = x.discountPercent || (match ? partyDhara(match) : 0);
+      const lineItemsForBill = x.lines.map((line, index) => {
+        const basis = rateBasisQty(line);
+        return calcLine({
+          ...blankLine(index + 1, line.gstRate || x.gstRate || defaultGstRate, line.hsn || x.hsn || defaultHsnCode, pct),
+          itemName: line.description,
+          mainScreen: line.description,
+          screenName: line.description,
+          unit: basis.perMetre || line.mts || line.lessFold ? 'MTR' : 'PCS',
+          pcs: line.pcs || (basis.perMetre ? 0 : basis.qty),
+          cut: line.cut,
+          mtsQty: line.mts || (basis.perMetre ? basis.qty : 0),
+          lessFold: line.lessFold || 0,
+          rate: line.rate
+        }, businessState, partyState);
+      });
+      const result = await purchasesApi.createEntry({
+        transactionType,
+        companyName,
+        supplierId: match?.id,
+        partyName: match?.name || x.party.name,
+        partyGstin: gstin,
+        state: partyState,
+        station: match?.city || x.party.city,
+        brokerName: match?.brokerName || x.broker,
+        agentName: match?.brokerName || x.broker,
+        transportName: x.transport.name || match?.transportName || '',
+        lrNo: x.transport.lrNo,
+        vehicleNo: x.transport.vehicleNo,
+        supplierBillNo: x.docNo,
+        billNumber: x.docNo,
+        challanNo: x.challanNo,
+        billDate: x.docDate || today(),
+        orderDate: x.docDate || today(),
+        remarks: x.remarks,
+        hsnCode: x.hsn || defaultHsnCode,
+        gstType: gstTypeFromGstin(gstin, businessState),
+        dhara: pct,
+        grace: match ? partyGraceDays(match) : 0,
+        lineItems: lineItemsForBill.map(line => ({
+          ...line,
+          itemName: line.itemName || line.mainScreen,
+          description: line.itemName || line.mainScreen,
+          screenName: line.screenName || line.itemName || line.mainScreen,
+          category: line.mainScreen || ''
+        }))
+      });
+      const no = formatSeriesBillNumber(transactionType, result.bill.typeBillNumber) || String(result.bill.typeBillNumber || '');
+      saved.push(`${no} (${x.docNo || x.party.name})`);
+      if (result.supplier && !known.some(row => row.id === result.supplier.id)) {
+        known = [...known, result.supplier];
+      }
+    }
+    setSuppliers(known);
+    const next = await bankEntriesApi.getNextTypeBillNumber({ transactionType, source: 'purchase_bill' });
+    setTypeBillNumber(next.typeBillNumber);
+    setNextBlank(next.typeBillNumber);
+    const message = `Saved ${saved.length} bills: ${saved.join(', ')}.`;
+    setSuccess(message);
+    return message;
+  };
+
   const updateLine = (index: number, key: keyof SalesLineItem, value: string | number) => {
     const current = lineItems[index];
     if ((key === 'rate' || key === 'cut') && toNum(value) > 0 && current) {
@@ -684,7 +757,7 @@ export const ErpPurchasePage: React.FC<Props> = ({ onBack, erpSession }) => {
             <button type="button" onClick={() => { window.location.href = '/erp/reports/finish-purchase'; }} className="rounded-xl border bg-white px-3 py-2 text-xs font-black uppercase text-emerald-800">
               Purchase Report
             </button>
-            <PhotoEntryButton kind="purchase" series={transactionType} onApply={applyPhoto} disabled={loading} />
+            <PhotoEntryButton kind="purchase" series={transactionType} onApply={applyPhoto} onSaveAll={savePhotoBills} allowBulk disabled={loading || isEditMode} />
           </div>
         </div>
 
